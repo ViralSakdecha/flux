@@ -67,7 +67,7 @@ const surveys = {
     title: "ISKCON junction",
     credit: "Alpana Jha (2015), Tables 1–2, CC BY",
     detail:
-      "Published in 2015. Four incoming flows and lane counts from the survey. The map shows present-day surface roads. Signal timings and queues are simulated.",
+      "Surveyed from 09:00 to 11:00, published in 2015. Rates, turns and lane counts come from the study. The map uses current streets. Queues are simulated.",
     url: "https://www.ijsr.net/archive/v4i12/NOV152508.pdf",
     action: "roads",
     label: "View roads",
@@ -154,7 +154,7 @@ $("guide").onclick = () =>
 <p>Use UTF-8 with comma, tab or semicolon separators. Drop a file anywhere or select Import CSV. Files stay on this device for this tab session.</p>
 <h3>Counts by hour or interval</h3><p><code>timestamp,junction,side,cars,bikes,buses,trucks<br>2026-05-18 08:00,1,N,120,55,6,9</code></p>
 <p>Use <code>count</code> instead of class columns for totals. With just <code>vehicle_type</code>, each row counts as one vehicle. Counts are summed within each clock hour. Include zero-count rows to mark quiet hours.</p>
-<h3>Hourly demand</h3><p><code>junction,side,vehicles_per_hour<br>1,N,450</code></p><p>Headerless three-column files use this format. Use N, E, S or W for simulation. Only use rates from the same observation period together.</p>
+<h3>Hourly demand</h3><p><code>junction,side,vehicles_per_hour<br>1,N,450</code></p><p>Headerless three-column files use this format. Use N, E, S or W for simulation. Only use rates from the same observation period together. For a four-way intersection add left_vph, through_vph and right_vph. Their sum must equal the approach rate.</p>
 <h3>Roads</h3><p>Add road, segment_id, direction and lanes. For curves use a quoted WKT LINESTRING in longitude latitude order. For straight sections use start_lat, start_lon, end_lat and end_lon. Without coordinates use bearing in degrees clockwise from north.</p>
 <h3>Ahmedabad surveys</h3><p>Use Jashoda Nagar for forecasts, ISKCON for maps and simulation, and site averages for congestion.</p>
 <a class="button" href="/jashoda.csv" download>Hourly counts</a><a class="button" href="/iskcon.csv" download>ISKCON</a><a class="button" href="/cameras.csv" download>Site averages</a>
@@ -744,6 +744,7 @@ function simulation(classic = false) {
   }
   const custom = rows.some(
     (r) =>
+      r.turns ||
       r.road ||
       r.segment ||
       d.layouts[r.link].points ||
@@ -752,7 +753,11 @@ function simulation(classic = false) {
       !Object.hasOwn(names, r.s),
   );
   if (custom && !classic) {
-    junctionEditor(Boolean(d.survey));
+    junctionEditor(
+      Boolean(d.survey) ||
+        (Boolean(rows[0].turns) &&
+          rows.every((r) => Object.hasOwn(names, r.s))),
+    );
     return;
   }
   const peak = totals(rows, (r) => r.hour)[0][0];
@@ -905,6 +910,9 @@ $("export").onclick = () => {
         "free_flow_kmh",
         dataset.pcu ? "capacity_pcu_hr" : "capacity_vph",
         "interval_minutes",
+        "left_vph",
+        "through_vph",
+        "right_vph",
       ],
     ];
     for (const r of data) {
@@ -938,6 +946,7 @@ $("export").onclick = () => {
           r.free,
           r.capacity,
           r.interval,
+          ...(r.turns || []),
         ]);
     }
     const keep = records[0].map(
@@ -956,6 +965,7 @@ $("export").onclick = () => {
           !Object.hasOwn(rows[0], "free") ? 13 : -1,
           !Object.hasOwn(rows[0], "capacity") ? 14 : -1,
           !Object.hasOwn(rows[0], "interval") ? 15 : -1,
+          ...(rows[0].turns ? [] : [16, 17, 18]),
         ].includes(i),
     );
     const output = records.map((r) => r.filter((_, i) => keep[i]));

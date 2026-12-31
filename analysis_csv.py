@@ -15,6 +15,9 @@ ALIASES = {
     'capacity': 'capacityvph capacityvehiclesperhour hourlycapacity capacitypcuhr capacitypcuperhour',
     'interval': 'intervalminutes durationminutes',
     'bearing': 'bearing bearingdeg azimuth',
+    'left': 'leftvph leftturnvph',
+    'through': 'throughvph straightvph',
+    'right': 'rightvph rightturnvph',
     'geometry': 'geometry wkt linestring',
     'x1': 'fromlon startlon startlng fromlng startlongitude',
     'y1': 'fromlat startlat startlatitude',
@@ -35,6 +38,7 @@ ALIASES = {
 }
 SIDES = dict(zip('NESW', ['North', 'East', 'South', 'West']))
 CONFIG = {'fixed': [15]*4, 'headway': 1, 'single': False}
+MOVEMENTS = ('left', 'through', 'right')
 
 
 def key(value):
@@ -178,6 +182,11 @@ def parse(data):
                             raise ValueError('Add a count, vehicles_per_hour, vehicle_type or vehicle class column')
                         if 'rate' in columns and 'n' in columns:
                             raise ValueError('Choose either counts or hourly rates in one file')
+                        if any(k in columns for k in MOVEMENTS):
+                            if pcu or not all(k in columns for k in ('rate', *MOVEMENTS)):
+                                raise ValueError('Use left_vph, through_vph and right_vph together with vehicles_per_hour')
+                            if columns.keys() & {'Car','Bike','Auto rickshaw','Bus','Truck','Other'}:
+                                raise ValueError('For turn rates by class use one vehicle_type per row')
                         if 'capacity' in columns:
                             pcu_capacity = key(fields[columns['capacity']]).startswith('capacitypcu')
                             if pcu_capacity != pcu or (pcu and 'rate' not in columns):
@@ -222,6 +231,11 @@ def parse(data):
                     repeats += signature in observed
                     observed.add(signature)
                 readings = {}
+                if 'left' in columns:
+                    turns = [number(get(k)) for k in MOVEMENTS]
+                    if sum(turns) != n:
+                        raise ValueError(f'Turn rates sum to {sum(turns)}, expected {n} vehicles/hour')
+                    readings['turns'] = turns
                 if 'interval' in columns:
                     readings['interval'] = number(get('interval'), 1, 60)
                     if seconds + readings['interval'] * 60 > 3600:

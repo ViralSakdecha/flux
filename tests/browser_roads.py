@@ -177,6 +177,33 @@ class BrowserTests(unittest.TestCase):
         page.click('#classic')
         self.assertEqual(page.locator('#rates [name="1E"]').input_value(), '1495')
 
+    def test_turns_round_trip_and_simulation(self):
+        page = self.page
+        with page.expect_download() as exported:
+            page.click('#export')
+            page.click('#csv')
+        traffic = exported.value.path().read_bytes()
+        self.assertEqual(parse(traffic)['rows'][0]['turns'], [175, 1105, 490])
+        page.set_input_files('#file', {'name': 'reloaded.csv', 'mimeType': 'text/csv', 'buffer': traffic})
+        page.wait_for_selector('#files .chosen:has-text("reloaded.csv")')
+        page.click('#compare')
+        self.assertTrue(page.is_checked('#useTurns'))
+        page.click('#experiment .primary')
+        def entered():
+            return page.locator('#result table').first.locator('tbody td:nth-child(3)').all_text_contents()
+        self.assertEqual(entered(), ['2766','2863','1037'])
+        with page.expect_download() as results:
+            page.click('#customCSV')
+        self.assertIn('CSV proportions',results.value.path().read_text(encoding='utf-8'))
+        page.uncheck('#useTurns')
+        self.assertEqual(page.locator('#result table').count(), 0)
+        page.click('#experiment .primary')
+        self.assertEqual(entered(), ['2766','2863','1099'])
+        page.click('#addArm')
+        self.assertTrue(page.locator('#turnPanel').is_hidden())
+        page.click('#fromData')
+        self.assertTrue(page.is_checked('#useTurns'))
+
     def test_survey_forecast_and_site_conditions(self):
         page = self.page
         page.click('nav [data-page="forecast"]')
@@ -192,6 +219,14 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(len(readings), 168)
         self.assertEqual({r['Days used'] for r in readings}, {'3'})
         self.assertEqual(readings[18]['Estimate'], '7240')
+        with page.expect_download() as comparison:
+            page.click('#recentCSV')
+        with comparison.value.path().open(encoding='utf-8') as f:
+            checks = list(csv.DictReader(f))
+        self.assertEqual(len(checks), 24)
+        self.assertEqual(sum(int(r['Observed']) for r in checks), 116091)
+        self.assertAlmostEqual(sum(abs(int(r['Observed'])-float(r['Two-day average'])) for r in checks)/24,
+                               293.89583333)
         page.click('nav [data-page="overview"]')
         page.select_option('#Date', '')
         self.assertIn('338,112', page.locator('.cards').inner_text())

@@ -44,6 +44,43 @@ function quantile(sorted, q) {
   return sorted[lo] + (index - lo) * (sorted[Math.ceil(index)] - sorted[lo]);
 }
 
+// A separate benchmark for short surveys. Keep the last 24 clock hours out
+// of both training windows, even when the survey starts at midday.
+function compareRecentHours(slots, end, lastHour) {
+  const last = Date.parse(end) + lastHour * 3600000;
+  const window = new Map();
+  for (const [hour, slot] of slots.entries()) {
+    for (const { date, value } of slot) {
+      const age = (last - Date.parse(date)) / 3600000 - hour;
+      if (age >= 0 && age < 72) window.set(age, value);
+    }
+  }
+  if (window.size !== 72) return null;
+  const rows = [];
+  let previousError = 0,
+    averageError = 0;
+  for (let age = 23; age >= 0; age--) {
+    const time = new Date(last - age * 3600000);
+    const actual = window.get(age);
+    const previous = window.get(age + 24);
+    const average = (previous + window.get(age + 48)) / 2;
+    previousError += Math.abs(actual - previous);
+    averageError += Math.abs(actual - average);
+    rows.push({
+      date: time.toISOString().slice(0, 10),
+      hour: time.getUTCHours(),
+      actual,
+      previous,
+      average,
+    });
+  }
+  return {
+    rows,
+    previousMAE: previousError / 24,
+    averageMAE: averageError / 24,
+  };
+}
+
 function trafficForecast(records, days = 7, rate = false) {
   if (
     !records.length ||
@@ -110,6 +147,11 @@ function trafficForecast(records, days = 7, rate = false) {
   return {
     start: dates[0],
     end,
+    recent: compareRecentHours(
+      slots,
+      end,
+      records.reduce((h, r) => (r.date === end ? Math.max(h, r.hour) : h), 0),
+    ),
     days: dates.length,
     mae: tested ? error / tested : null,
     tested,
@@ -128,6 +170,31 @@ function trafficForecast(records, days = 7, rate = false) {
   };
 }
 
+function recentReport(recent) {
+  if (!recent) return "";
+  const time = (r) => labelDate(r.date) + " " + hh(r.hour);
+  return `<section class="card" id="recentCheck">
+    <div class="report-head"><h2>Last 24 hours · baseline comparison</h2><button id="recentCSV">${icon("down")} Comparison CSV</button></div>
+    <p class="sub">Tested ${time(recent.rows[0])} through ${time(recent.rows.at(-1))}. Each estimate uses the same clock hour on earlier days. This checks two simple alternatives separately from the seven-day forecast.</p>
+    <div class="baseline-stats">
+      <div>Previous day<strong>${fmt(recent.previousMAE)} ${unit()}</strong>mean absolute error per hour</div>
+      <div>Average of previous two days<strong>${fmt(recent.averageMAE)} ${unit()}</strong>mean absolute error per hour</div>
+    </div>
+    <details><summary>Compare all 24 hours</summary>
+    ${reportTable(
+      ["Date", "Hour", "Observed", "Previous day", "Two-day average"],
+      recent.rows.map((r) => [
+        r.date,
+        hh(r.hour),
+        fmt(r.actual),
+        fmt(r.previous),
+        fmt(r.average),
+      ]),
+    )}
+    </details>
+    </section>`;
+}
+
 // Keep the integer forecast total when allocating it by historical flow share.
 function distributeDemand(records, total, date) {
   const volume = records.reduce((sum, r) => sum + r.n, 0);
@@ -136,6 +203,11 @@ function distributeDemand(records, total, date) {
       ? (group.reduce((sum, r) => sum + r.n, 0) / volume) * total
       : 0;
     const { j, s, link, road, segment, hour } = group[0];
+    // Average movement rates over the same historical hours as the forecast.
+    const dates = group[0].turns && new Set(group.map((r) => r.date)).size;
+    const turns =
+      dates &&
+      [0, 1, 2].map((i) => group.reduce((n, r) => n + r.turns[i], 0) / dates);
     return {
       j,
       s,
@@ -146,6 +218,7 @@ function distributeDemand(records, total, date) {
       date,
       n: Math.floor(value),
       fraction: value % 1,
+      turns,
     };
   });
   const remaining = total - links.reduce((sum, r) => sum + r.n, 0);
@@ -274,11 +347,36 @@ function forecastView() {
     <div class="split"><section class="card"><h2>Hourly prediction</h2><p class="sub">${labelDate(f.date)} · ${unit()}</p><div class="chart" id="chart"></div></section>
     <section class="card"><h2>How to read this</h2>${insight("calendar", "Historical median", "At least three matching weekdays are used when available. Otherwise the model uses all supported dates at this hour.")}${insight("chart", "Observed range", "P10–P90 shows variation in the historical observations. Actual traffic may fall outside it.")}${insight("clock", "Accuracy check", data.tested ? "The model held out " + labelDate(data.end) + " and used only earlier dates to estimate that day. Missing sections are excluded from training hours." : "No hour on the last date has three earlier complete observations. More history is needed to measure forecast error.")}</section></div>
     ${data.omitted ? `<p class="warn">Excluded ${fmt(data.omitted)} incomplete time slots across the selected history.</p>` : ""}
+    ${recentReport(data.recent)}
     ${eligible ? `<section class="card report-head"><div><h2>Simulate forecast demand</h2><p class="sub">Use the forecast total and historical shares for each approach.</p></div><div class="actions"><select id="modelHour" aria-label="Forecast hour">${f.values.map((v) => `<option value="${v.hour}" ${v === peak ? "selected" : ""}>${hh(v.hour)} · ${fmt(v.estimate)}</option>`).join("")}</select><button class="primary" id="modelDemand">Review junction</button></div></section><div id="forecastExperiment"></div>` : ""}
     <section class="card"><h2>Hourly estimates</h2>${reportTable(
       headers.slice(1, -1),
       output.filter((x) => x[0] === f.date).map((x) => x.slice(1, -1)),
     )}</section>`;
+    if (data.recent)
+      $("recentCSV").onclick = () =>
+        download("flux-baseline-check.csv", [
+          [
+            "Date",
+            "Hour",
+            "Observed",
+            "Previous day",
+            "Two-day average",
+            "Absolute error (previous day)",
+            "Absolute error (two-day average)",
+            "Unit",
+          ],
+          ...data.recent.rows.map((r) => [
+            r.date,
+            hh(r.hour),
+            r.actual,
+            r.previous,
+            r.average,
+            Math.abs(r.actual - r.previous),
+            Math.abs(r.actual - r.average),
+            unit(),
+          ]),
+        ]);
     if (eligible) {
       $("modelHour").onchange = () => {
         $("forecastExperiment").replaceChildren();

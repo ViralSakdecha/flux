@@ -1,4 +1,21 @@
 // A single-junction queue experiment. No hardware or control interfaces.
+// Bearings point outward. A vehicle approaching from north turns left to east.
+function turnExits(arms) {
+  if (arms.length !== 4) return null;
+  const exits = arms.map((a) =>
+    [90, 180, 270].map((angle) =>
+      arms.findIndex((b) => b.bearing === (a.bearing + angle) % 360),
+    ),
+  );
+  return exits.flat().includes(-1) ? null : exits;
+}
+
+function turnIndex(weights, draw) {
+  const [left, through, right] = weights;
+  const value = draw * (left + through + right);
+  return value < left ? 0 : value < left + through ? 1 : 2;
+}
+
 function simulateJunction(arms, options) {
   const { duration, clearance, headway, gap, clockwise, lap } = options;
   function check(n, min, max) {
@@ -27,6 +44,22 @@ function simulateJunction(arms, options) {
     );
   if (new Set(arms.map((a) => a.bearing)).size !== arms.length)
     throw Error("Give every approach a distinct bearing.");
+  const useTurns = arms.some((a) => a.turns);
+  const exits = useTurns && turnExits(arms);
+  if (
+    useTurns &&
+    (!exits ||
+      arms.some(
+        (a) =>
+          !Array.isArray(a.turns) ||
+          a.turns.length !== 3 ||
+          a.turns.some((n) => !Number.isFinite(n) || n < 0) ||
+          (a.rate && !a.turns.some((n) => n > 0)),
+      ))
+  )
+    throw Error(
+      "Turn rates require four perpendicular approaches and valid weights for each incoming flow.",
+    );
   // Generate one arrival stream per arm and reuse it for all three alternatives.
   let seed = 42;
   const random = () => {
@@ -39,8 +72,9 @@ function simulateJunction(arms, options) {
     for (let time = 0; ; ) {
       time -= (Math.log(random()) * 3600) / arm.rate;
       if (time >= duration) break;
-      const exit =
-        (i + 1 + Math.floor(random() * (arms.length - 1))) % arms.length;
+      const exit = exits
+        ? exits[i][turnIndex(arm.turns, random())]
+        : (i + 1 + Math.floor(random() * (arms.length - 1))) % arms.length;
       queue.push({ at: Math.floor(time), exit });
     }
     return queue;
@@ -167,7 +201,12 @@ function junctionEditor(classic, projected = null) {
       )
       .join("")}
     <label>Circulation<select id="circulation"><option value="cw">Clockwise</option><option value="ccw">Counterclockwise</option></select></label></div>
-    <p class="sub">One green approach at a time in row order. Actuated greens can end early after five seconds. The roundabout uses one entry stream per approach and uniformly distributed exits. Results are illustrative and exclude downstream queues.</p>
+    <div id="turnPanel" hidden>
+      <label class="confirm"><input type="checkbox" id="useTurns" checked> Use CSV turn shares for roundabout exits</label>
+      <details id="turnDetails"><summary>${projected ? "View average historical turn rates" : "View turn rates"}</summary><div id="turnTable"></div></details>
+    </div>
+    <p class="sub" id="exitNote"></p>
+    <p class="sub">One green approach at a time in row order. Actuated greens can end early after five seconds. The roundabout uses one entry stream per approach. Results are illustrative and exclude downstream queues.</p>
     <button class="primary">Compare layouts ${icon("arrow")}</button></form></section><div id="result"></div>`;
   if (classic) $("classic").onclick = () => simulation(true);
   $("openRoads").onclick = () => go("roads");
@@ -220,6 +259,9 @@ function junctionEditor(classic, projected = null) {
           Math.round(info.bearing ?? angles[r.s] ?? (360 * i) / links.length) %
           360,
         lanes: info.lanes ?? 1,
+        turns:
+          hour[0]?.turns &&
+          [0, 1, 2].map((i) => hour.reduce((n, row) => n + row.turns[i], 0)),
         rate:
           hour.length &&
           (dataset.rate || (dataset.timed && coversHour(hour))) &&
@@ -240,12 +282,15 @@ function junctionEditor(classic, projected = null) {
   }
   function build(arms) {
     $("arms").innerHTML = "";
+    $("useTurns").checked = true;
+    $("turnDetails").open = false;
     arms.forEach(add);
     changed();
   }
   function add(a) {
     const div = document.createElement("div");
     div.className = "approach";
+    if (a.turns) div.dataset.turns = JSON.stringify(a.turns);
     div.innerHTML = `<input aria-label="Approach name" required maxlength="300" value="${esc(a.name)}">
       ${[
         ["Bearing", a.bearing, 0, 359],
@@ -270,6 +315,7 @@ function junctionEditor(classic, projected = null) {
       const [name, bearing, lanes, rate, green] = el.querySelectorAll("input");
       return {
         name: name.value.trim(),
+        turns: el.dataset.turns ? JSON.parse(el.dataset.turns) : undefined,
         bearing: +bearing.value,
         lanes: +lanes.value,
         rate: +rate.value,
@@ -290,6 +336,24 @@ function junctionEditor(classic, projected = null) {
   function changed() {
     $("result").innerHTML = "";
     $("addArm").disabled = $("arms").children.length >= 16;
+    const arms = read();
+    const hasTurns = arms.some((a) => a.turns);
+    const usable =
+      hasTurns &&
+      turnExits(arms) &&
+      arms.every((a) => a.turns && (!a.rate || a.turns.some((n) => n > 0)));
+    $("turnPanel").hidden = !usable;
+    if (usable)
+      $("turnTable").innerHTML = reportTable(
+        ["Approach", "Left veh/h", "Through veh/h", "Right veh/h"],
+        arms.map((a) => [a.name, ...a.turns.map(fmt)]),
+      );
+    $("exitNote").textContent =
+      usable && $("useTurns").checked
+        ? "Exit probabilities follow the source proportions even when you edit demand. Signals pool lanes on each approach."
+        : (hasTurns && !usable
+            ? "Turn data requires four perpendicular arms with rates for each active approach. "
+            : "") + "All other exits are equally likely.";
     diagram();
   }
   $("sitePick").onchange = updateHours;
@@ -336,6 +400,8 @@ function junctionEditor(classic, projected = null) {
   $("experiment").onsubmit = (e) => {
     e.preventDefault();
     const input = read();
+    const useTurns = !$("turnPanel").hidden && $("useTurns").checked;
+    if (!useTurns) for (const arm of input) delete arm.turns;
     const options = {
       duration: +$("minutes").value * 60,
       clearance: +$("clearance").value,
@@ -384,6 +450,19 @@ function junctionEditor(classic, projected = null) {
           ...(projected
             ? [["Forecast base", projected[0].date, hh(projected[0].hour)]]
             : []),
+          ["Roundabout exits", useTurns ? "CSV proportions" : "Uniform"],
+          ...(useTurns
+            ? [
+                [
+                  "Source approach",
+                  "Left veh/h",
+                  "Through veh/h",
+                  "Right veh/h",
+                ],
+                ...input.map((a) => [a.name, ...a.turns]),
+              ]
+            : []),
+          ["Seed", 42],
           ...Object.entries(options),
         ]);
     } catch (err) {
@@ -393,4 +472,5 @@ function junctionEditor(classic, projected = null) {
   };
   updateHours();
 }
-if (typeof module !== "undefined") module.exports = { simulateJunction };
+if (typeof module !== "undefined")
+  module.exports = { simulateJunction, turnIndex, turnExits };

@@ -6,7 +6,11 @@ const {
   coversHour,
 } = require("../dashboard/analysis.js");
 const { nearbyWays, matchBounds } = require("../dashboard/match.js");
-const { simulateJunction } = require("../dashboard/junction.js");
+const {
+  simulateJunction,
+  turnExits,
+  turnIndex,
+} = require("../dashboard/junction.js");
 const { mercator } = require("../dashboard/street.js");
 
 function sample(date, n, link = 0, hour = 8) {
@@ -85,6 +89,38 @@ test("forecast preserves total after allocating integer approach rates", () => {
     [1, 0],
   );
   assert.ok(projected.every((r) => r.date === date));
+});
+test("last 24 hours use only the preceding 48 clock hours, across midnight", () => {
+  const rows = Array.from({ length: 72 }, (_, i) => {
+    const stamp = new Date(Date.UTC(2024, 1, 28, 12 + i));
+    return sample(
+      stamp.toISOString().slice(0, 10),
+      [8, 12, 100][Math.floor(i / 24)],
+      0,
+      stamp.getUTCHours(),
+    );
+  });
+  const data = trafficForecast([...rows].reverse());
+  assert.equal(data.mae, null);
+  assert.equal(data.recent.rows.length, 24);
+  assert.equal(data.recent.averageMAE, 90);
+  assert.equal(data.recent.previousMAE, 88);
+  assert.equal(data.recent.rows[0].hour, 12);
+  assert.equal(data.recent.rows.at(-1).hour, 11);
+  assert.equal(trafficForecast(rows.slice(1)).recent, null);
+  rows[39].interval = 15;
+  assert.equal(trafficForecast(rows).recent, null);
+});
+test("forecast routing uses the same weekdays as the volume model", () => {
+  const rows = ["2025-12-01", "2025-12-08", "2025-12-15", "2025-12-21"].map(
+    (date, i) => ({
+      ...sample(date, 10),
+      turns: i === 3 ? [10, 0, 0] : [0, i, 10 - i],
+    }),
+  );
+  const data = trafficForecast(rows);
+  const day = data.forecasts[0];
+  assert.deepEqual(data.demand(day.date, day.values[0])[0].turns, [0, 1, 9]);
 });
 test("forecast holds out the last date without leaking the observed value", () => {
   const rows = [
@@ -193,6 +229,35 @@ test("lanes affect signal service and gap acceptance affects the circulating mod
   const reverse = simulateJunction(arms, { ...opts, clockwise: false });
   assert.deepEqual(first[1], reverse[1]);
   assert.notDeepEqual(first[2], reverse[2]);
+});
+test("turn weights follow bearings in any row order and preserve seeded arrivals", () => {
+  const arms = intersection(4, 1350).reverse();
+  const exits = turnExits(arms);
+  assert.deepEqual(
+    exits[3].map((i) => arms[i].bearing),
+    [90, 180, 270],
+  );
+  assert.deepEqual(
+    [0, 0.1, 0.7, 0.99].map((x) => turnIndex([1, 6, 3], x)),
+    [0, 1, 2, 2],
+  );
+  const base = simulateJunction(arms, opts);
+  const left = arms.map((a) => ({ ...a, turns: [1, 0, 0] }));
+  const a = simulateJunction(left, opts);
+  const b = simulateJunction(
+    arms.map((x) => ({ ...x, turns: [0, 0, 1] })),
+    opts,
+  );
+  assert.equal(a[2].arrivals, b[2].arrivals);
+  assert.ok(a[2].entered > b[2].entered);
+  assert.deepEqual(a.slice(0, 2), base.slice(0, 2));
+  assert.throws(() => simulateJunction(left.slice(1), opts), /perpendicular/);
+  assert.throws(() =>
+    simulateJunction(
+      left.map((a) => ({ ...a, turns: [0, 0, 0] })),
+      opts,
+    ),
+  );
 });
 test("empty demand, duplicate bearings, and impossible configurations", () => {
   assert.ok(

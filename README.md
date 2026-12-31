@@ -38,11 +38,15 @@ Flux opens with **iskcon.csv**. Each historical dataset includes a source link a
 
 ### ISKCON junction
 
-The four directional rates and lane totals come from Tables 1 and 2 of [Alpana Jha's 2015 case study](https://www.ijsr.net/archive/v4i12/NOV152508.pdf) (CC BY). Flux sums the lane groups for each approach. The overlay places historical volumes on current surface streets and excludes the flyover. It does not reconstruct the 2015 road layout.
+The four directional rates, turning movements and lane totals come from Tables 1 and 2 of [Alpana Jha's 2015 case study](https://www.ijsr.net/archive/v4i12/NOV152508.pdf) (CC BY). The survey ran from 09:00 to 11:00. The overlay places historical volumes on current surface streets and excludes the flyover. It does not reconstruct the 2015 road layout.
 
 ![Incoming vehicles per hour on the ISKCON surface roads](docs/iskcon.png)
 
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The CSV includes the way IDs.
+
+Open **Simulation → View turn rates** to inspect the survey. The roundabout model samples exits using each approach's observed left, through and right shares. Uncheck **Use CSV turn shares** to compare uniform exits with the same arrivals.
+
+![Turning rates by approach at ISKCON junction](docs/turns.png)
 
 **Compare layouts** uses the measured arrival rates and lane counts. The following 30-minute simulation used seed 42, 20-second greens, 3-second clearance and a 2-second headway. Individual arrivals, turns and queues are simulated.
 
@@ -50,7 +54,8 @@ Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 | --- | ---: | ---: | ---: | ---: |
 | Fixed signals | 3,117 | 2,766 | 351 | 119.9 s |
 | Actuated signals | 3,117 | 2,863 | 254 | 81.6 s |
-| Single-lane roundabout | 3,117 | 1,099 | 2,018 | 585.3 s |
+| Single-lane roundabout, surveyed turn shares | 3,117 | 1,037 | 2,080 | 600.7 s |
+| Single-lane roundabout, uniform exits | 3,117 | 1,099 | 2,018 | 585.3 s |
 
 The high roundabout delay reflects the model's single circulating lane and single entry stream per arm. The signal models pool each approach's lanes. These assumptions limit real-world comparisons. **Classic controllers** uses the same four demand rates in a separate C++ model with its own timing and lane assumptions.
 
@@ -63,6 +68,12 @@ Each 24-hour survey period starts at noon local time. The totals of 114,715, 107
 ![Seven-day baseline for the week after the Jashoda Nagar survey](docs/jashoda.png)
 
 The forecast uses three readings per clock hour and repeats one daily profile for September 25 through October 1, 2024. The sum of the hourly medians is **114,191 passages per day**, peaking at 7,240 at 18:00. This is a historical baseline. A fourth observation per hour is needed to test accuracy. Combined road counts cannot supply individual junction approaches.
+
+**Last 24 hours** compares two simpler estimates separately from the seven-day model. Flux uses the first 48 hours to estimate the final 24 hours, starting at noon on September 23. This preserves the census day boundaries. The mean absolute error was **293.9 vehicles/hour** for the average of the two earlier days and **477.1 vehicles/hour** for the previous day alone. The comparison covers one test day.
+
+![Errors for the two baselines on the last 24 hours of the survey](docs/comparison.png)
+
+The comparison appears when the latest 72 hours are consecutive and complete across the selected sections. Expand **Compare all 24 hours** or download **Comparison CSV** for observations, predictions and absolute errors.
 
 ### Camera speeds
 
@@ -190,7 +201,9 @@ Open **Simulation** with **history.csv** or choose **Custom junction & roundabou
 
 ![Custom four-approach editor and roundabout preview](docs/junction.png)
 
-Each plan uses identical seeded arrivals over 1–60 minutes. Fixed signals serve one approach at a time in row order. Actuated signals can end an empty green after five seconds and skip idle approaches. The roundabout has one circulating lane, one entry stream per approach, uniform exit choices, a configurable entry gap, lap time and direction of travel. Lanes affect signal service. Set the discharge headway and clearance separately.
+Each plan uses identical seeded arrivals over 1–60 minutes. Fixed signals serve one approach at a time in row order. Actuated signals can end an empty green after five seconds and skip idle approaches. The roundabout has one circulating lane, one entry stream per approach, a configurable entry gap, lap time and direction of travel. Lanes affect signal service. Set the discharge headway and clearance separately.
+
+For a four-way junction with arms 90° apart, include `left_vph`, `through_vph` and `right_vph` alongside `vehicles_per_hour`. The three movements must sum to the rate in each row. For class-specific turns, provide one `vehicle_type` per row. Angles point away from the junction, so a driver arriving from the north turns left toward the east. Edited demand keeps the source proportions. Forecast scenarios use average turn rates from the dates used for that hour's prediction. Other layouts use uniform exit probabilities. Turn proportions affect only the browser roundabout model.
 
 Measured in the synthetic May 4, 08:00 scenario with the default 30-minute run and seed 42.
 
@@ -249,7 +262,7 @@ node --test tests/roads.test.js tests/features.test.js
 
 On Windows use `.\traffic.exe` in place of `./traffic`. The Python suite skips engine integration tests when the binary is absent. Node.js is only needed for the JavaScript tests.
 
-With Chrome and the Python `playwright` package installed, run `python -m tests.browser_roads` to verify the dashboard workflows, offline map fallback and downloads in a browser.
+With Chrome and the Python `playwright` package installed, run `python -m tests.browser_roads` to verify the dashboard workflows, offline map fallback and downloads in a browser. GitHub Actions runs these browser checks on pushes and pull requests.
 
 <details>
 <summary>Original simulator and tabletop demo</summary>

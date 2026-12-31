@@ -97,10 +97,23 @@ class RoadTests(unittest.TestCase):
         self.assertEqual({r['s']: r['n'] for r in d['rows']},
                          {'N': 1770, 'E': 1495, 'S': 1423, 'W': 1419})
         self.assertEqual([a['lanes'] for a in d['layouts']], [4, 4, 4, 3])
+        self.assertEqual([r['turns'] for r in d['rows']],
+                         [[175, 1105, 490], [183, 916, 396], [141, 995, 287], [144, 991, 284]])
         for layout in d['layouts']:
             lon, lat = layout['points'][-1]
             self.assertAlmostEqual(lon, 72.5074, places=3)
             self.assertAlmostEqual(lat, 23.0273, places=3)
+
+    def test_movement_rates_require_matching_vehicle_totals(self):
+        for invalid in [
+            b'vehicles_per_hour,left_vph,right_vph\n10,8,2',
+            b'vehicles_per_hour,left_vph,through_vph,right_vph\n10,8,1,2',
+            b'vehicles_per_hour,left_vph,through_vph,right_vph\n10,9,2,-1',
+            b'pcu_hr,left_vph,through_vph,right_vph\n10,8,1,1',
+            b'count,left_vph,through_vph,right_vph\n10,8,1,1',
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                parse(invalid)
 
     def test_camera_units(self):
         d = parse((BASE / 'dashboard/cameras.csv').read_bytes())

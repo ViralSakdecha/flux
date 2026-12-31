@@ -15,3 +15,5 @@ jobs:
       - run: python -m unittest discover -s tests -v
       - run: node --check dashboard/app.js
       - run: node --test tests/roads.test.js tests/features.test.js
+      - run: python -m pip install playwright==1.66.1
+      - run: python -m tests.browser_roads
