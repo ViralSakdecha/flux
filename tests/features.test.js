@@ -3,13 +3,89 @@ const assert = require("node:assert/strict");
 const {
   trafficForecast,
   sectionConditions,
+  coversHour,
 } = require("../dashboard/analysis.js");
+const { nearbyWays, matchBounds } = require("../dashboard/match.js");
 const { simulateJunction } = require("../dashboard/junction.js");
 const { mercator } = require("../dashboard/street.js");
 
 function sample(date, n, link = 0, hour = 8) {
   return { date, n, link, hour };
 }
+test("street matching clips curves in travel order and rejects distant roads", () => {
+  const input = [
+    [72, 23],
+    [72.001, 23],
+  ];
+  const way = {
+    id: 1,
+    geometry: [
+      { lon: 72.002, lat: 23 },
+      { lon: 72.0005, lat: 23.0001 },
+      { lon: 71.999, lat: 23 },
+    ],
+  };
+  const [match] = nearbyWays(input, [way]);
+  assert.equal(match.points.length, 3);
+  assert.deepEqual(match.points[1], [72.0005, 23.0001]);
+  assert.ok(match.points[0][0] < match.points[2][0]);
+  assert.deepEqual(
+    nearbyWays(
+      [
+        [72, 24],
+        [72.001, 24],
+      ],
+      [way],
+    ),
+    [],
+  );
+  assert.throws(
+    () =>
+      matchBounds([
+        [72, 23],
+        [73, 24],
+      ]),
+    /shorter/,
+  );
+});
+test("partial, overlapping and missing intervals cannot supply hourly demand", () => {
+  const rows = [0, 900, 1800, 2700].map((seconds) => ({
+    ...sample("2026-01-01", 10),
+    interval: 15,
+    seconds,
+    speed: 30,
+    free: 40,
+    capacity: 50,
+  }));
+  assert.ok(coversHour([...rows, rows[0]]));
+  assert.ok(!coversHour(rows.slice(1)));
+  assert.ok(!coversHour([...rows, { ...rows[0], seconds: 100 }]));
+  assert.equal(
+    sectionConditions(rows.slice(1), false, true)[0].state,
+    "Incomplete hour",
+  );
+  const partial = ["2026-01-01", "2026-01-02", "2026-01-03"].map((date) => ({
+    ...rows[0],
+    date,
+  }));
+  const result = trafficForecast(partial);
+  assert.equal(result.omitted, 3);
+  assert.deepEqual(result.forecasts[0].values, []);
+});
+test("forecast preserves total after allocating integer approach rates", () => {
+  const rows = ["2026-01-01", "2026-01-02", "2026-01-03"].flatMap((date, i) => [
+    sample(date, 1),
+    sample(date, i === 2 ? 2 : 0, 1),
+  ]);
+  const result = trafficForecast(rows);
+  const { date, values } = result.forecasts[0];
+  const projected = result.demand(date, values[0]);
+  assert.deepEqual(
+    projected.map((r) => r.n),
+    [1, 0],
+  );
+  assert.ok(projected.every((r) => r.date === date));
+});
 test("forecast holds out the last date without leaking the observed value", () => {
   const rows = [
     sample("2024-02-26", 10),

@@ -143,6 +143,37 @@ aside button.active {
 #files button {
   font-size: 13px;
   gap: 10px;
+  padding: 9px 8px;
+}
+#files button > span {
+  text-align: left;
+}
+#files button small,
+#files button > span > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#files button small {
+  font-size: 11px;
+  color: #a5b5d2;
+  margin-top: 2px;
+  font-weight: 400;
+}
+@media (min-width: 821px) and (max-height: 875px) {
+  .brand {
+    padding: 18px 10px 22px;
+  }
+  .divider,
+  .status {
+    margin: 12px 8px;
+  }
+  .bottom {
+    padding-top: 15px;
+  }
+  aside nav button {
+    padding: 9px 12px;
+  }
 }
 #files span {
   overflow: hidden;
@@ -1009,10 +1040,9 @@ a {
 }
 .approach {
   display: grid;
-  grid-template-columns: 19px minmax(100px, 2fr) repeat(
-      2,
-      minmax(63px, 1fr)
-    ) minmax(76px, 1.1fr) minmax(63px, 1fr) 28px;
+  grid-template-columns:
+    19px minmax(100px, 2fr) repeat(2, minmax(63px, 1fr))
+    minmax(76px, 1.1fr) minmax(63px, 1fr) 28px;
   gap: 6px;
   align-items: center;
   min-width: 515px;
@@ -1140,4 +1170,18 @@ a {
   #conditions select {
     max-width: 100%;
   }
+}
+#alignment:not([hidden]) {
+  margin-bottom: 12px;
+  padding: 10px;
+  background: #f2f6fc;
+  border-radius: 8px;
+}
+#suggestions select {
+  max-width: 100%;
+  margin: 8px 0;
+}
+#osmCredit:not([hidden]) {
+  display: block;
+  margin: 9px 0;
 }

@@ -12,6 +12,7 @@ function mercator([lon, lat], origin) {
 function streetView(host, initial, onSelect) {
   const origin = (initial[0].points[0][0] + 180) / 360;
   let items = initial,
+    preview = null,
     selected = null,
     center = [0, 0],
     zoom = 1;
@@ -66,8 +67,8 @@ function streetView(host, initial, onSelect) {
       N = 2 ** zoom,
       size = 256 * N;
     center[1] = clamp(center[1], 0, 1);
-    const left = center[0] * size - w / 2,
-      top = center[1] * size - h / 2;
+    const left = Math.round(center[0] * size - w / 2),
+      top = Math.round(center[1] * size - h / 2);
     const required = new Set();
     for (let x = Math.floor(left / 256); x < Math.ceil((left + w) / 256); x++)
       for (
@@ -112,19 +113,75 @@ function streetView(host, initial, onSelect) {
     const ordered = items
       .slice()
       .sort((a, b) => Number(a.id === selected) - Number(b.id === selected));
+    const labels = [];
     overlay.innerHTML = ordered
       .map((x) => {
-        const path = shape(x)
-          .map(([u, v]) => u * size - left + "," + (v * size - top))
-          .join(" ");
+        const screen = shape(x).map(([u, v]) => [
+          u * size - left,
+          v * size - top,
+        ]);
+        const path = screen.join(" ");
         const active = x.id === selected;
+        const width = clamp(zoom - 12, 2, 7) + (active ? 1 : 0);
+        const [px, py] = midpoint(screen, 0.5);
+        if (px > 34 && px < w - 34 && py > 20 && py < h - 32) {
+          const label = { x: px, y: py, color: x.color, value: x.value };
+          // Paint the selected road last, but reserve its label first.
+          if (active) labels.unshift(label);
+          else labels.push(label);
+        }
         return `<g data-section="${x.id}" opacity="${selected === null || active ? 1 : 0.5}" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <title>${esc(x.name)} · ${x.value === null ? "No reading" : fmt(x.value)}</title>
-      <polyline points="${path}" stroke="#172744" stroke-width="${active ? 12 : 9}"/>
-      <polyline points="${path}" stroke="${x.color}" stroke-width="${active ? 8 : 5}"/>
+      <polyline points="${path}" stroke="#172744" stroke-opacity=".72" stroke-width="${width + 2}"/>
+      <polyline points="${path}" stroke="${x.color}" stroke-width="${width}"/>
       <polyline points="${path}" stroke="transparent" stroke-width="18"/></g>`;
       })
       .join("");
+    const placed = [];
+    if (preview) {
+      const line = shape(preview)
+        .map(([x, y]) => [x * size - left, y * size - top])
+        .join(" ");
+      overlay.innerHTML += `<polyline points="${line}" fill="none" stroke="#612ad6" stroke-width="5" stroke-dasharray="9 4" pointer-events="none"/>`;
+    } else
+      for (const label of labels) {
+        if (
+          placed.some(
+            (l) => Math.abs(l.x - label.x) < 63 && Math.abs(l.y - label.y) < 28,
+          )
+        )
+          continue;
+        placed.push(label);
+        const rect = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "rect",
+        );
+        const txt = document.createElementNS(rect.namespaceURI, "text");
+        for (const [k, v] of Object.entries({
+          x: label.x - 27,
+          y: label.y - 11,
+          width: 54,
+          height: 22,
+          rx: 7,
+          fill: "#14233b",
+          stroke: label.color,
+          "stroke-width": 2,
+          "pointer-events": "none",
+        }))
+          rect.setAttribute(k, v);
+        for (const [k, v] of Object.entries({
+          x: label.x,
+          y: label.y + 4,
+          "font-size": 12,
+          "font-weight": 600,
+          fill: "white",
+          "text-anchor": "middle",
+          "pointer-events": "none",
+        }))
+          txt.setAttribute(k, v);
+        txt.textContent = label.value === null ? "—" : compact(label.value);
+        overlay.append(rect, txt);
+      }
     buttons[0].disabled = zoom >= 19;
     buttons[1].disabled = zoom <= 1;
   }
@@ -194,6 +251,11 @@ function streetView(host, initial, onSelect) {
     update(data, id) {
       items = data;
       selected = id;
+      preview = null;
+      paint();
+    },
+    preview(points) {
+      preview = points ? { points } : null;
       paint();
     },
     destroy() {

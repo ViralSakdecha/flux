@@ -42,7 +42,14 @@ class BrowserTests(unittest.TestCase):
         page.click('#useHistory')
         page.wait_for_selector('#forecastCSV')
         self.assertIn('30,561', page.locator('#prediction').inner_text())
+        page.click('#modelDemand')
+        rates = page.locator('#arms [aria-label="Demand"]').all()
+        self.assertEqual(len(rates), 4)
+        self.assertEqual(sum(int(r.input_value()) for r in rates), 2742)
+        page.click('#experiment .primary')
+        self.assertEqual(page.locator('#result table').first.locator('tbody tr').count(), 3)
         page.select_option('#targetDate', '6')
+        self.assertEqual(page.locator('#experiment').count(), 0)
         with page.expect_download() as report:
             page.click('#forecastCSV')
         with report.value.path().open(encoding='utf-8') as f:
@@ -54,6 +61,21 @@ class BrowserTests(unittest.TestCase):
             page.click('#conditionCSV')
         with conditions.value.path().open(encoding='utf-8') as f:
             self.assertEqual(len(list(csv.DictReader(f))), 8)
+
+    def test_quarter_hour_export_preserves_coverage(self):
+        page = self.page
+        page.set_input_files('#file', {
+            'name': 'intervals.csv', 'mimeType': 'text/csv',
+            'buffer': (b'road,time,interval_minutes,count\n'
+                       b'A,08:00,15,1\nA,08:15,15,2\nA,08:30,15,3\nA,08:45,15,4\nA,09:00,15,5'),
+        })
+        page.wait_for_selector('#Road')
+        self.assertIn('Incomplete section-hours · 1', page.locator('#notice').inner_text())
+        with page.expect_download() as report:
+            page.click('#export')
+            page.click('#csv')
+        data = parse(report.value.path().read_bytes())
+        self.assertEqual([r['seconds'] for r in data['rows']], [0, 900, 1800, 2700, 0])
 
     def test_offline_street_map_and_hour(self):
         page = self.page
@@ -80,6 +102,41 @@ class BrowserTests(unittest.TestCase):
         page.click('#streetToggle')
         self.assertTrue(page.locator('#plan').is_visible())
 
+    def test_divided_road_preview_restore_and_overlapping_labels(self):
+        page = self.page
+        page.route('https://tile.openstreetmap.org/**', lambda route: route.abort())
+        requests = []
+
+        def streets(route):
+            requests.append(route.request.url)
+            route.fulfill(json={'elements': [
+                {'id': 3, 'geometry': [{'lon': 72, 'lat': 23},
+                                       {'lon': 72.0005, 'lat': 23.0001},
+                                       {'lon': 72.001, 'lat': 23}]}]})
+
+        page.route('https://overpass-api.de/**', streets)
+        page.set_input_files('#file', {
+            'name': 'directions.csv', 'mimeType': 'text/csv',
+            'buffer': (b'road,side,start_lon,start_lat,end_lon,end_lat,count\n'
+                       b'PrivateRoad,E,72,23,72.001,23,876\nPrivateRoad,W,72.001,23,72,23,456'),
+        })
+        page.wait_for_selector('#Road')
+        page.click('#map')
+        page.click('#streetToggle')
+        page.click('button[data-link="1"]')
+        self.assertFalse(requests)
+        path = page.locator('.overlay [data-section="1"] polyline').first
+        original = path.get_attribute('points')
+        page.click('#align')
+        page.wait_for_selector('#applyMatch')
+        self.assertNotIn('PrivateRoad', requests[0])
+        self.assertEqual(path.get_attribute('points'), original)
+        page.click('#applyMatch')
+        self.assertEqual(len(path.get_attribute('points').split()), 3)
+        page.click('#align')
+        self.assertEqual(path.get_attribute('points'), original)
+        self.assertEqual(page.locator('.overlay text').all_text_contents(), ['456'])
+
     def test_edit_custom_and_invalidate_results(self):
         page = self.page
         page.click('#compare')
@@ -102,7 +159,7 @@ class BrowserTests(unittest.TestCase):
         page.wait_for_selector('#Segment')
         page.click('#map')
         page.click('#nextHour')
-        page.get_by_role('button', name='Market Road · M2', exact=False).click()
+        page.get_by_role('button', name='Umashankar Joshi Marg · M2', exact=False).click()
         page.click('#nextHour')
         self.assertIn('802 vehicles', page.locator('#sectionInfo').inner_text())
         with page.expect_download() as svg:

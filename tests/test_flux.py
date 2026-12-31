@@ -1,11 +1,30 @@
 from collections import Counter
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from analysis_csv import parse
 from flux import BASE, BINARY, compare
 
+ORIGINAL = b'single\nheadway,2\nfixed,30,15,30,15\n1,N,438\n'
+PADDED = (b'\xef\xbb\xbf"# Source, counts",,,,\r\nsingle,,,,\r\nheadway,2,,,\r\n'
+          b'fixed,30,15,30,15\r\n1,N,438,,\r\n')
+
 
 class CSVTests(unittest.TestCase):
+    def test_spreadsheet_padding(self):
+        data = parse(PADDED)
+        self.assertEqual(data['config'], parse(ORIGINAL)['config'])
+        self.assertEqual(data['rows'][0]['n'], 438)
+
+    def test_interval_offset(self):
+        header = b'timestamp,count,interval_minutes\n'
+        data = parse(header + b'2026-01-01 08:15:00,10,15')
+        self.assertEqual(data['rows'][0]['seconds'], 900)
+        with self.assertRaisesRegex(ValueError, 'cross a clock hour'):
+            parse(header + b'2026-01-01 08:45:01,10,15')
+
     def test_sample(self):
         result = parse((BASE / 'dashboard/sample.csv').read_bytes())
         self.assertFalse(result['rate'])
@@ -127,6 +146,14 @@ class RoadTests(unittest.TestCase):
 
 @unittest.skipUnless(BINARY.exists(), 'build the simulator for integration tests')
 class BenchmarkTests(unittest.TestCase):
+    def test_spreadsheet_padding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def bench(data):
+                path = Path(tmp) / 'input.csv'
+                path.write_bytes(data)
+                return subprocess.check_output([str(BINARY), 'bench', path.name], cwd=tmp)
+            self.assertEqual(bench(PADDED), bench(ORIGINAL))
+
     def setUp(self):
         self.body = dict(single=True, rates={'1'+s: 0 for s in 'NESW'}, headway=1, fixed=[15]*4)
 

@@ -81,6 +81,7 @@ def geometry(get, columns):
 
 
 def clock(value, day):
+    seconds = 0
     if value:
         parts = re.split(r'[T ]', value, maxsplit=1)
         if len(parts) == 2 and re.match(r'^\d+[-/]', parts[0]):
@@ -90,7 +91,9 @@ def clock(value, day):
         else:
             for fmt in ('%H:%M', '%H:%M:%S', '%I:%M:%S %p', '%I:%M %p'):
                 try:
-                    hour = datetime.strptime(value, fmt).hour
+                    parsed = datetime.strptime(value, fmt)
+                    hour = parsed.hour
+                    seconds = parsed.minute * 60 + parsed.second
                     break
                 except ValueError:
                     pass
@@ -106,7 +109,7 @@ def clock(value, day):
                 day = datetime.strptime(day.replace('/', '-'), '%Y-%m-%d').date().isoformat()
             except ValueError:
                 raise ValueError('Use YYYY-MM-DD or a day number from 1 to 31') from None
-    return day, hour
+    return day, hour, seconds
 
 
 def parse(data):
@@ -117,22 +120,29 @@ def parse(data):
     if '\0' in text:
         raise ValueError('Expected a text CSV, not a binary file.')
     lines = text.splitlines()
-    sample = next((x for x in lines if x.strip() and not x.lstrip().startswith('#')
-                   and x.strip().lower() != 'single'), '')
+    sample = next((x for x in lines if x.strip() and not x.lstrip().startswith(('#', '"#'))
+                   and x.strip().rstrip(',;\t').lower() != 'single'), '')
     delimiter = max(',;\t', key=sample.count)
     config, seen = CONFIG.copy(), set()
     rows, errors, columns, segments = [], [], {}, {}
     layouts, observed = [], set()
     repeats = 0
-    pcu = any('pcu/hour' in x.lower() for x in lines if x.lstrip().startswith('#'))
+    pcu = any('pcu/hour' in x.lower() for x in lines if x.lstrip().startswith(('#', '"#')))
     width = 0
     try:
         reader = csv.reader(StringIO(text), delimiter=delimiter, strict=True)
         for raw in reader:
             line = reader.line_num
             fields = [x.strip() for x in raw]
-            if not fields or (len(fields) == 1 and not fields[0]) or fields[0].startswith('#'):
+            if not any(fields) or fields[0].startswith('#'):
                 continue
+            # Spreadsheet editors pad legacy directives and count rows to the
+            # width of the longest record. Never discard nonempty extra cells.
+            if not columns:
+                while fields and not fields[-1]:
+                    fields.pop()
+            elif len(fields) > width and not any(fields[width:]):
+                fields = fields[:width]
             try:
                 tag = fields[0].lower()
                 if not columns and tag in CONFIG:
@@ -189,7 +199,7 @@ def parse(data):
                 segment_index = segments[segment_key]
                 if layouts[segment_index] != layout:
                     raise ValueError('Conflicting geometry, bearing or lane count. Give each road section a unique segment_id')
-                day, hour = clock(get('time'), get('date'))
+                day, hour, seconds = clock(get('time'), get('date'))
                 mix = {k: number(get(k)) for k in ('Car','Bike','Bus','Truck','Other') if k in columns}
                 metric = 'rate' if 'rate' in columns else 'n'
                 n = number(get(metric)) if metric in columns else (sum(mix.values()) if mix else 1)
@@ -207,6 +217,9 @@ def parse(data):
                 readings = {}
                 if 'interval' in columns:
                     readings['interval'] = number(get('interval'), 1, 60)
+                    if seconds + readings['interval'] * 60 > 3600:
+                        raise ValueError('Split intervals that cross a clock hour into separate counts')
+                    readings['seconds'] = seconds
                 for field, low, high in [('speed', 0, 500), ('free', 0.1, 500), ('capacity', 1, 1000000)]:
                     if field in columns:
                         raw_value = fields[columns[field]]

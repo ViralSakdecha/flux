@@ -11,13 +11,40 @@ function grouped(records, key) {
 const dateShift = (date, days) =>
   new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
 const weekday = (date) => new Date(date).getUTCDay();
+// Multiple class rows may describe the same interval. Count that time only once.
+function coversHour(records) {
+  const spans = new Map();
+  for (const r of records) {
+    if (r.interval == null) continue;
+    const start = r.seconds ?? 0;
+    const end = start + r.interval * 60;
+    if (spans.has(start) && spans.get(start) !== end) return false;
+    spans.set(start, end);
+  }
+  if (!spans.size) return true;
+  let cursor = 0;
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+    if (start !== cursor) return false;
+    cursor = end;
+  }
+  return cursor === 3600;
+}
+
+function incompleteLinks(records, rate) {
+  if (rate || !records.length || records[0].interval == null) return new Set();
+  return new Set(
+    grouped(records, (r) => r.link)
+      .filter((link) => !coversHour(link))
+      .map((link) => link[0].link),
+  );
+}
 function quantile(sorted, q) {
   const index = (sorted.length - 1) * q;
   const lo = Math.floor(index);
   return sorted[lo] + (index - lo) * (sorted[Math.ceil(index)] - sorted[lo]);
 }
 
-function trafficForecast(records, days = 7) {
+function trafficForecast(records, days = 7, rate = false) {
   if (
     !records.length ||
     records.some((r) => !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || r.hour === null)
@@ -28,12 +55,20 @@ function trafficForecast(records, days = 7) {
   const end = dates.at(-1);
   if (dates.length < 3 || end > "9999-12-24") return null;
   const slots = Array.from({ length: 24 }, () => []);
+  let omitted = 0;
   for (const hour of grouped(records, (r) => r.date + "T" + r.hour)) {
-    if (new Set(hour.map((r) => r.link)).size !== count) continue;
+    if (
+      new Set(hour.map((r) => r.link)).size !== count ||
+      incompleteLinks(hour, rate).size
+    ) {
+      omitted++;
+      continue;
+    }
     const r = hour[0];
     slots[r.hour].push({
       date: r.date,
       day: weekday(r.date),
+      records: hour,
       value: hour.reduce((n, r) => n + r.n, 0),
     });
   }
@@ -78,8 +113,47 @@ function trafficForecast(records, days = 7) {
     days: dates.length,
     mae: tested ? error / tested : null,
     tested,
+    omitted,
     forecasts,
+    demand(date, forecast) {
+      const pool = slots[forecast.hour].filter(
+        (s) => forecast.method !== "Same weekday" || s.day === weekday(date),
+      );
+      return distributeDemand(
+        pool.flatMap((s) => s.records),
+        forecast.estimate,
+        date,
+      );
+    },
   };
+}
+
+// Keep the integer forecast total when allocating it by historical flow share.
+function distributeDemand(records, total, date) {
+  const volume = records.reduce((sum, r) => sum + r.n, 0);
+  const links = grouped(records, (r) => r.link).map((group) => {
+    const value = volume
+      ? (group.reduce((sum, r) => sum + r.n, 0) / volume) * total
+      : 0;
+    const { j, s, link, road, segment, hour } = group[0];
+    return {
+      j,
+      s,
+      link,
+      road,
+      segment,
+      hour,
+      date,
+      n: Math.floor(value),
+      fraction: value % 1,
+    };
+  });
+  const remaining = total - links.reduce((sum, r) => sum + r.n, 0);
+  for (const r of [...links]
+    .sort((a, b) => b.fraction - a.fraction)
+    .slice(0, remaining))
+    r.n++;
+  return links;
 }
 
 function sectionConditions(records, rate, confirmHour = false) {
@@ -96,7 +170,9 @@ function sectionConditions(records, rate, confirmHour = false) {
         return { ...base, state: "Missing inputs" };
       if (group.some((x) => x.capacity !== r.capacity || x.free !== r.free))
         return { ...base, state: "Conflicting inputs" };
-      if (!rate && !confirmHour && group.some((x) => x.interval !== 60))
+      if (!rate && !coversHour(group))
+        return { ...base, state: "Incomplete hour" };
+      if (!rate && !confirmHour && group.some((x) => x.interval == null))
         return { ...base, state: "Check interval" };
       const speed = n ? group.reduce((s, x) => s + x.n * x.speed, 0) / n : null;
       const ratio = speed === null ? null : speed / r.free;
@@ -136,7 +212,7 @@ function reportTable(headers, records) {
   return `<div class="table"><table><thead><tr>${headers.map((h) => "<th>" + esc(h) + "</th>").join("")}</tr></thead><tbody>${records.map((row) => "<tr>" + row.map((v) => "<td>" + esc(v) + "</td>").join("") + "</tr>").join("")}</tbody></table></div>`;
 }
 function forecastView() {
-  const data = trafficForecast(rows);
+  const data = trafficForecast(rows, 7, dataset.rate);
   if (!data || !data.forecasts[0].values.length) {
     dataHelp(
       "Add dated traffic history",
@@ -174,6 +250,12 @@ function forecastView() {
     const f = data.forecasts[+$("targetDate").value];
     const peak = f.values.reduce((a, b) => (a.estimate >= b.estimate ? a : b));
     const total = f.values.reduce((n, v) => n + v.estimate, 0);
+    const links = new Set(rows.map((r) => r.link)).size;
+    const eligible =
+      !dataset.pcu &&
+      links >= 2 &&
+      links <= 16 &&
+      new Set(rows.map((r) => r.j)).size === 1;
     $("prediction").innerHTML = `<div class="cards">
     ${statsCard(dataset.rate ? "Mean predicted rate" : "Expected volume", fmt(dataset.rate ? total / f.values.length : total), unit() + " · reported hours only")}
     ${statsCard("Peak estimate", hh(peak.hour), fmt(peak.estimate) + " " + unit())}
@@ -181,10 +263,24 @@ function forecastView() {
     ${statsCard("Mean absolute error", data.mae === null ? "—" : fmt(data.mae), data.tested ? unit() + " · " + data.tested + " held-out hours" : "Additional history needed")}</div>
     <div class="split"><section class="card"><h2>Hourly prediction</h2><p class="sub">${labelDate(f.date)} · ${unit()}</p><div class="chart" id="chart"></div></section>
     <section class="card"><h2>How to read this</h2>${insight("calendar", "Historical median", "At least three matching weekdays are used when available. Otherwise the model uses all supported dates at this hour.")}${insight("chart", "Observed range", "P10–P90 shows variation in the historical observations. Actual traffic may fall outside it.")}${insight("clock", "Accuracy check", "The model held out " + labelDate(data.end) + " and used only earlier dates to estimate that day. Missing sections are excluded from training hours.")}</section></div>
+    ${data.omitted ? `<p class="warn">Excluded ${fmt(data.omitted)} incomplete time slots across the selected history.</p>` : ""}
+    ${eligible ? `<section class="card report-head"><div><h2>Simulate forecast demand</h2><p class="sub">Use the forecast total and historical shares for each approach.</p></div><div class="actions"><select id="modelHour" aria-label="Forecast hour">${f.values.map((v) => `<option value="${v.hour}" ${v === peak ? "selected" : ""}>${hh(v.hour)} · ${fmt(v.estimate)}</option>`).join("")}</select><button class="primary" id="modelDemand">Review junction</button></div></section><div id="forecastExperiment"></div>` : ""}
     <section class="card"><h2>Hourly estimates</h2>${reportTable(
       headers.slice(1, -1),
       output.filter((x) => x[0] === f.date).map((x) => x.slice(1, -1)),
     )}</section>`;
+    if (eligible) {
+      $("modelHour").onchange = () => {
+        $("forecastExperiment").replaceChildren();
+      };
+      $("modelDemand").onclick = () => {
+        const prediction = f.values.find(
+          (x) => x.hour === +$("modelHour").value,
+        );
+        junctionEditor(false, data.demand(f.date, prediction));
+        $("forecastExperiment").scrollIntoView({ behavior: "smooth" });
+      };
+    }
     const draw = () =>
       chart(
         f.values.map((v) => [hh(v.hour), v.estimate]),
@@ -211,7 +307,7 @@ function congestionView() {
     );
     return;
   }
-  const confirm = !dataset.rate && rows.some((r) => r.interval !== 60);
+  const confirm = !dataset.rate && rows.some((r) => r.interval == null);
   $("view").innerHTML =
     `<section class="card report-head"><div><h2>Section conditions</h2><p class="sub">Compare measured speeds with free flow and hourly demand with section capacity.</p></div><button id="conditionCSV">${icon("down")} Conditions CSV</button></section>
   ${confirm ? '<label class="warn confirm"><input type="checkbox" id="confirmHour"> I verified that each section and hour has a full 60 minutes of counts, including any subintervals.</label>' : ""}
@@ -289,4 +385,4 @@ function congestionView() {
   draw();
 }
 if (typeof module !== "undefined")
-  module.exports = { trafficForecast, sectionConditions };
+  module.exports = { trafficForecast, sectionConditions, coversHour };

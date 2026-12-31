@@ -49,6 +49,13 @@ const samples = [
   "nehrunagar.csv",
 ];
 const files = samples.map((name) => ({ name, sample: true }));
+const examples = {
+  "sample.csv": "One day · vehicle mix",
+  "history.csv": "Four weeks · all features",
+  "roads.csv": "Curved roads · two hours",
+  "counts.csv": "Grid · hourly rates",
+  "nehrunagar.csv": "Single junction · PCU rates",
+};
 const dialog = document.querySelector("dialog");
 let current,
   dataset,
@@ -174,6 +181,16 @@ async function load(item, target = "overview") {
       "/analyze",
       item.file || (await (await fetch("/" + item.name)).blob()),
     );
+    if (item.sample && item.name === "nehrunagar.csv") {
+      const source = await (await fetch("/nehrunagar.json")).json();
+      for (const r of data.rows) {
+        if (r.j === "1" && source.approaches[r.s])
+          data.layouts[r.link].mapPoints = source.approaches[r.s].points;
+      }
+    }
+    data.osm =
+      item.sample &&
+      ["history.csv", "roads.csv", "nehrunagar.csv"].includes(item.name);
     if (id !== request) return;
     dialog.close();
     if (!files.includes(item)) files.unshift(item);
@@ -218,7 +235,7 @@ function render() {
   $("files").innerHTML = files
     .map(
       (f, i) =>
-        `<button class="${current === f ? "chosen" : ""}" data-file="${i}">${icon("file", 16)}<span>${esc(f.name)}</span></button>`,
+        `<button class="${current === f ? "chosen" : ""}" data-file="${i}">${icon("file", 16)}<span><span>${esc(f.name)}</span>${f.sample ? `<small>${examples[f.name]}</small>` : ""}</span></button>`,
     )
     .join("");
   $("files")
@@ -261,7 +278,9 @@ function render() {
   $("meta").innerHTML =
     icon("file", 15) +
     esc(current.name) +
-    (current.sample ? '<span class="badge">Sample data</span>' : "") +
+    (current.sample
+      ? `<span class="badge">${current.name === "nehrunagar.csv" ? "Unverified example" : "Synthetic sample"}</span>`
+      : "") +
     ` · ${fmt(rows.length)} rows`;
   $("filters").innerHTML =
     filter(
@@ -334,6 +353,16 @@ function render() {
       render();
     };
   const warnings = [];
+  if (!d.rate && d.timed && rows[0].interval != null) {
+    const partial = grouped(
+      rows,
+      (r) => r.date + "/" + r.hour + "/" + r.link,
+    ).filter((group) => !coversHour(group)).length;
+    if (partial)
+      warnings.push(
+        `Incomplete section-hours · ${partial}. Counts remain visible. Only complete hours feed forecasts, congestion estimates and simulation demand.`,
+      );
+  }
   if (d.pcu)
     warnings.push(
       "PCU inputs. The simulator approximates one passenger car unit as one vehicle. Verify the source and timing assumptions.",
@@ -697,10 +726,12 @@ function simulation() {
     const values = {};
     let ignored = 0;
     const subset = rows.filter((r) => !d.timed || r.hour === +$("hour").value);
+    const partial = incompleteLinks(subset, d.rate);
     for (const r of subset) {
       const k = (one ? "1" : r.j) + r.s;
       if (
         !keys.includes(k) ||
+        partial.has(r.link) ||
         (!d.rate && !d.timed) ||
         (one && uniqueSites > 1)
       ) {
@@ -796,7 +827,7 @@ $("export").onclick = () => {
         "junction",
         "side",
         "date",
-        "hour",
+        rows[0].interval != null ? "time" : "hour",
         dataset.pcu ? "pcu_hr" : dataset.rate ? "vehicles_per_hour" : "count",
         "vehicle_type",
         "source_line",
@@ -821,7 +852,11 @@ $("export").onclick = () => {
           r.j,
           r.s,
           r.date.replace(/^Day /, ""),
-          r.hour,
+          r.seconds == null
+            ? r.hour
+            : [r.hour, Math.floor(r.seconds / 60), r.seconds % 60]
+                .map((x) => String(x).padStart(2, "0"))
+                .join(":"),
           n,
           kind,
           r.row,
@@ -858,10 +893,12 @@ $("export").onclick = () => {
           !Object.hasOwn(rows[0], "interval") ? 15 : -1,
         ].includes(i),
     );
-    download(
-      "flux-traffic.csv",
-      records.map((r) => r.filter((_, i) => keep[i])),
-    );
+    const output = records.map((r) => r.filter((_, i) => keep[i]));
+    if (dataset.osm && dataset.layouts[0].points)
+      output.unshift([
+        "# Geometry © OpenStreetMap contributors, https://www.openstreetmap.org/copyright · ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/",
+      ]);
+    download("flux-traffic.csv", output);
     dialog.close();
   };
   if ($("outcomes"))

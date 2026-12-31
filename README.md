@@ -24,21 +24,21 @@ Open [localhost:8090](http://127.0.0.1:8090). Use `python3` if needed. To change
 - **Simulation** lets you design a junction and compare signals with a roundabout in your browser. The optional C++ engine adds the classic controller comparison.
 - **Export** opens CSV and print options. Select Save as PDF in the browser print dialog to keep a report.
 
-The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map needs internet access.
+The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map and nearby street lookup need internet access.
 
 ## Try a dataset
 
 | File | Input | Result |
 | --- | --- | --- |
 | [sample.csv](dashboard/sample.csv) | 192 synthetic hourly observations | 22,329 vehicles across 8 approaches. Peak of 1,841 at 18:00 |
-| [history.csv](dashboard/history.csv) | 28 days × 24 hours × 4 approaches | Try all four features with synthetic geometry, speeds and counts |
-| [roads.csv](dashboard/roads.csv) | 7 synthetic road sections at 08:00 and 17:00 | Market Road M2 rises from 785 to 802 passages |
+| [history.csv](dashboard/history.csv) | 28 days × 24 hours × 4 approaches to Nehrunagar Circle | Forecast demand, map slowdowns and simulate junctions with synthetic traffic |
+| [roads.csv](dashboard/roads.csv) | 7 Ahmedabad road sections at 08:00 and 17:00 | Synthetic counts on Umashankar Joshi Marg M2 rise from 785 to 802 passages |
 | [counts.csv](counts.csv) | Example hourly rates for a 2 × 2 grid | 2,450 vehicles/hour. Junction 1 west leads at 450 |
 | [nehrunagar.csv](nehrunagar.csv) | Unverified single-junction example | 2,210 PCU/hour. West leads at 754 |
 
 The Nehrunagar figures come from a search excerpt described in the CSV. Signal timings are placeholders. The simulation treats each passenger car unit as one vehicle for this example.
 
-**Quick tour** — select **history.csv**, open **Forecast**, then **Congestion**. In **Road view**, switch **Total volume** to **Congestion**. In **Simulation**, review the four inputs and select **Compare layouts**. Recreate the sample with `python dashboard/generate_history.py`. Its roads and counts are fictional.
+**Start with history.csv**. In **Road view**, switch **Total volume** to **Congestion** and enable **OpenStreetMap**. Then open **Forecast**, choose an hour, select **Review junction** and **Compare layouts**. Recreate the sample with `python dashboard/generate_history.py`. Its road paths come from OpenStreetMap. Counts, speeds, lane settings and capacities are illustrative.
 
 ### Bring your own CSV
 
@@ -64,14 +64,14 @@ Counts are additive. Each row belongs to the clock hour of its timestamp. Repeat
 
 Select **roads.csv → Road view**. Move the slider to 08:00 or 17:00 and select a road on the drawing or in the list. Choose **Explore rows** to see that section and hour. **Export CSV** in Road view includes all filtered sections for the displayed hour. **SVG** saves the drawing.
 
-![Flux showing seven road sections, traffic volumes at 08:00 and the per-lane average on Market Road](docs/roads.png)
+![Flux showing traffic volumes on seven Ahmedabad road sections at 08:00](docs/roads.png)
 
 Start with a road name and count. Add a unique `segment_id` for each section, `direction` for separate flows, and `lanes` for a per-lane average. Repeat the same geometry and lane count for each observation of a section.
 
 ```csv
 road,segment_id,lanes,hour,count,geometry
-Market Road,M2,3,8,785,"LINESTRING (72.528 23.024, 72.531 23.023, 72.533 23.023, 72.536 23.024)"
-Market Road,M2,3,17,802,"LINESTRING (72.528 23.024, 72.531 23.023, 72.533 23.023, 72.536 23.024)"
+Umashankar Joshi Marg,M2,3,8,785,"LINESTRING (72.5637278 23.0314084, 72.5620644 23.0323198, 72.5619131 23.032363)"
+Umashankar Joshi Marg,M2,3,17,802,"LINESTRING (72.5637278 23.0314084, 72.5620644 23.0323198, 72.5619131 23.032363)"
 ```
 
 | Available data | What Flux draws |
@@ -87,21 +87,31 @@ Flux flags repeated count rows, missing hours within a day and unequal coverage 
 
 ### OpenStreetMap
 
-With coordinate data, select **OpenStreetMap** to see the sections over a street map. Drag to pan, zoom with the buttons and use **Fit** to return to the selection. Click a section to inspect it. The map uses your coordinates as supplied, without snapping them to streets. Example paths can cross unrelated features on the real map.
+With coordinate data, select **OpenStreetMap** to see the sections over a street map. Drag to pan, zoom with the buttons and use **Fit** to return to the selection. Click a section to inspect it. In this example the numbers show simulated speeds in km/h on the incoming roads.
 
-The browser requests visible tiles only after you enable this layer. Tile requests reveal your IP address and approximate viewing area to the provider. Flux keeps your CSV and calculations local. Switch back to the offline drawing at any time. SVG downloads exclude the online tiles.
+![Four incoming road sections at Nehrunagar Circle showing simulated speeds](docs/street.png)
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The standard tile service is intended for light interactive use. Review the [tile policy](https://operations.osmfoundation.org/policies/tiles/) before deploying beyond personal use.
+Map and geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The example data in [roads.csv](dashboard/roads.csv), [nehrunagar.json](dashboard/nehrunagar.json) and [history.csv](dashboard/history.csv) are distributed under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The first two files include the source way IDs for the selected street paths.
+
+**For uploads**, Flux starts with your coordinates. Two endpoints alone produce a straight line. To follow curves, provide a detailed `LINESTRING` or select the section and click **Find nearby street**. Check the purple preview, especially on divided roads, then select **Use path** or **Cancel**. **Restore original** undoes the adjustment. This lookup matches one short road section at a time. Split multi-street routes at intersections. Adjustments affect the map and SVG during this session. CSV exports keep your source paths.
+
+The browser requests visible tiles only after you enable this layer. Tile requests reveal your IP address and approximate viewing area to the provider. Street lookup separately sends a rounded bounding box to the Overpass API when requested. Flux keeps your CSV and calculations local. Switch back to the offline drawing at any time. SVG downloads exclude the online tiles.
+
+The standard tile service is intended for light interactive use. Review the [tile policy](https://operations.osmfoundation.org/policies/tiles/) before deploying beyond personal use.
 
 ## Forecast hourly demand
 
-Supply ISO dates and clock hours, with one complete hour of observations per section and time. Flux uses all dates for the selected roads and approaches. Forecast dates start after the last observation. Hours missing any selected section are excluded. Verify interval completeness before interpreting estimates.
+Supply ISO dates and clock hours. Flux uses all dates for the selected roads and approaches. Forecast dates start after the last observation. Hours missing any selected section are excluded.
+
+For shorter counts, add `interval_minutes` and give each interval's start time. Four 15-minute counts starting at 08:00, 08:15, 08:30 and 08:45 cover the hour. Flux excludes incomplete hours and overlapping intervals from hourly estimates. Split counts crossing a clock hour before import. Without interval lengths, the forecast assumes each reported hour is complete.
 
 For each hour, Flux takes the median of observations on the same weekday when at least three dates match. Otherwise it uses all days with at least three readings for that hour. Hours without enough history are left out. P10 and P90 describe historical variation, not a guarantee about future demand.
 
 The error check withholds the last date and re-estimates its hours using earlier data. On **history.csv**, the held-out mean absolute error was **30 vehicles per hour** over 24 hours. The next day, June 1, 2026, has an estimated 30,561 passages and an 08:00 peak of 2,742. These figures demonstrate the method on synthetic data. The model does not account for events, closures or weather.
 
 ![Hourly forecast on the four-week sample](docs/forecast.png)
+
+For one junction with 2–16 incoming approaches and vehicle counts or rates, select a forecast hour and click **Review junction**. Flux distributes the predicted total using each approach's share of traffic in the historical observations used for that hour. Review the rates, bearings and lane settings before comparing layouts.
 
 ## Check congestion
 
@@ -110,7 +120,7 @@ date,hour,road,count,interval_minutes,speed_kmh,free_flow_kmh,capacity_vph
 2026-05-04,8,Garden Road,1034,60,9.4,50,860
 ```
 
-Use measured mean speeds in km/h, a free-flow reference for the section and vehicles/hour capacity across the reported lanes. Supply `vehicles_per_hour` or complete hourly counts. For interval data, confirm full-hour coverage in **Congestion**. The map layer requires hourly rates or explicit 60-minute counts for a single date or undated period.
+Use measured mean speeds in km/h, a free-flow reference for the section and vehicles/hour capacity across the reported lanes. Supply `vehicles_per_hour` or complete hourly counts. For counts without interval lengths, confirm full-hour coverage in **Congestion**. The map layer requires hourly rates or explicit intervals covering a full hour for a single date or undated period.
 
 The dashboard weights speeds by count and computes volume divided by capacity (V/C). The following thresholds are screening assumptions. Slowdowns take priority in the status column. Capacity pressure is counted separately.
 

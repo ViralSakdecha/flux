@@ -41,7 +41,10 @@ bool City::load(const char *file) {
     int next[JUNCTIONS][SIDES] = {}, rows = 0;
     std::string line;
     while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#' || line[0] == '\r') continue;
+        // Spreadsheet editors quote comments, add a UTF-8 BOM and pad rows.
+        if (line.rfind("\xEF\xBB\xBF", 0) == 0) line.erase(0, 3);
+        line.erase(line.find_last_not_of(", \t\r") + 1);
+        if (line.empty() || line[0] == '#' || line.rfind("\"#", 0) == 0) continue;
         if (line.rfind("single", 0) == 0) { oneJunction = true; continue; }
         if (line.rfind("headway", 0) == 0) {
             if (sscanf(line.c_str(), "headway,%d", &headway) != 1 || headway < 1 || headway > 10) return false;

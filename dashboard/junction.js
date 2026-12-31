@@ -139,10 +139,12 @@ function simulateJunction(arms, options) {
   return ["Fixed", "Actuated", "Roundabout"].map(run);
 }
 
-function junctionEditor(classic) {
+function junctionEditor(classic, projected = null) {
   scenario = null;
-  const sites = unique(rows.map((r) => r.j));
-  $("view").innerHTML = `<section class="card">
+  const demandRows = projected || rows;
+  const sites = unique(demandRows.map((r) => r.j));
+  const destination = projected ? $("forecastExperiment") : $("view");
+  destination.innerHTML = `<section class="card">
     <div class="report-head"><div><h2>Custom junction</h2><div class="sub">Compare two signal plans with a single-lane roundabout.</div></div>
     <div class="actions">${classic ? '<button id="classic">Classic controllers</button>' : ""}<button id="openRoads">Road view</button></div></div>
     <div class="actions design-tools"><select id="sitePick" aria-label="Simulation site">${sites.map((v) => `<option value="${esc(v)}">${dataset.hasJ ? "Site " + esc(v) : "CSV selection"}</option>`).join("")}</select><select aria-label="Demand hour" id="demandHour"></select>
@@ -170,7 +172,11 @@ function junctionEditor(classic) {
   if (classic) $("classic").onclick = simulation;
   $("openRoads").onclick = () => go("roads");
   let ring = false;
-  const source = () => rows.filter((r) => r.j === $("sitePick").value);
+  const source = () => demandRows.filter((r) => r.j === $("sitePick").value);
+  if (projected) {
+    $("fromData").textContent = "Reset forecast";
+    $("preset").hidden = true;
+  }
   function updateHours() {
     const demand = totals(source(), (r) => r.hour);
     $("demandHour").hidden = !dataset.timed;
@@ -215,14 +221,21 @@ function junctionEditor(classic) {
           360,
         lanes: info.lanes ?? 1,
         rate:
-          hour.length && (dataset.rate || dataset.timed) && !dataset.pcu
+          hour.length &&
+          (dataset.rate || (dataset.timed && coversHour(hour))) &&
+          !dataset.pcu
             ? hour.reduce((s, x) => s + x.n, 0)
             : "",
         green: 20,
       };
     });
-    $("junctionNote").textContent =
-      "Verify these sections feed one junction. Each row represents an incoming approach. Check full-hour demand and edit assumed angles, one-lane defaults and 20 s greens. Missing rates and PCU values need manual input.";
+    $("junctionNote").textContent = projected
+      ? "Forecast for " +
+        labelDate(projected[0].date) +
+        " at " +
+        hh(projected[0].hour) +
+        ". Review estimated approach rates and assumed geometry before comparing layouts."
+      : "Verify these sections feed one junction. Each row represents an incoming approach. Check full-hour demand and edit assumed angles, one-lane defaults and 20 s greens. Missing rates and PCU values need manual input.";
     build(arms);
   }
   function build(arms) {
@@ -368,6 +381,9 @@ function junctionEditor(classic) {
           ["Name", "Bearing", "Lanes", "Veh/h", "Green s"],
           ...input.map((a) => [a.name, a.bearing, a.lanes, a.rate, a.green]),
           [],
+          ...(projected
+            ? [["Forecast base", projected[0].date, hh(projected[0].hour)]]
+            : []),
           ...Object.entries(options),
         ]);
     } catch (err) {

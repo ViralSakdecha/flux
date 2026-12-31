@@ -1,4 +1,4 @@
-// All coordinates stay on the local machine. No map service is required.
+// The offline drawing needs no map service. Street tiles and matching are opt-in.
 function roadView() {
   const hours = dataset.timed ? unique(rows.map((r) => r.hour)) : [];
   let hour = hours.length === 1 ? hours[0] : "",
@@ -22,7 +22,8 @@ function roadView() {
   const canAssess =
     !dataset.pcu &&
     (day || !rows[0].date) &&
-    (dataset.rate || (dataset.timed && rows.every((r) => r.interval === 60))) &&
+    (dataset.rate ||
+      (dataset.timed && rows.every((r) => r.interval != null))) &&
     ["speed", "free", "capacity"].every((k) => Object.hasOwn(rows[0], k));
   const conditionColors = {
     "Severe slowdown": "#fa6571",
@@ -31,7 +32,9 @@ function roadView() {
     "At capacity": "#d59bff",
     Flowing: "#42dec4",
   };
-  const geolocated = !!dataset.layouts[0].points;
+  const geolocated = rows.every(
+    (r) => dataset.layouts[r.link].points || dataset.layouts[r.link].mapPoints,
+  );
   let street = null,
     streetItems = [];
   const groups = new Map();
@@ -39,6 +42,8 @@ function roadView() {
     if (!groups.has(r.link))
       groups.set(r.link, {
         ...dataset.layouts[r.link],
+        points:
+          dataset.layouts[r.link].mapPoints ?? dataset.layouts[r.link].points,
         id: r.link,
         name: locationName(r),
         j: r.j,
@@ -78,7 +83,9 @@ function roadView() {
         ? "Junction schematic"
         : "Segment schematic";
   const note = geolocated
-    ? "Local projection of the supplied centerlines. Road widths are symbolic."
+    ? dataset.osm
+      ? "OpenStreetMap road geometry. Traffic values are illustrative."
+      : "CSV coordinates. Check the path against nearby streets before using it."
     : grid
       ? "Assumes the simulator grid. Gray connectors have no reported volume."
       : radial
@@ -92,7 +99,8 @@ function roadView() {
  ${
    geolocated
      ? `<div class="basemap"><button id="streetToggle">${icon("pin", 16)} OpenStreetMap</button><small>Online tiles reveal the viewed area to OpenStreetMap. The SVG stays offline.</small></div>
- <div id="street" hidden></div>`
+ <div id="street" hidden></div><div id="alignment" hidden></div>
+ <small id="osmCredit" ${dataset.osm ? "" : "hidden"}>Geometry © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">ODbL 1.0</a></small>`
      : ""
  }
  <div id="plan"></div>
@@ -107,7 +115,7 @@ function roadView() {
    )
    .join(
      "",
-   )}</div><p class="sub">Labels show measured speed in km/h. Gray means no speed assessment.</p></div>
+   )}</div><p class="sub">Labels show ${current.sample ? "simulated" : "reported"} speed in km/h. Gray means no speed assessment.</p></div>
  ${hours.length > 1 ? `<div class="time-control"><button id="backHour" aria-label="Previous hour">‹</button><input type="range" min="0" max="${hours.length}" value="0" id="timeRange" aria-label="Reported hour"><button id="nextHour" aria-label="Next hour">›</button><strong id="timeLabel">All hours</strong></div>` : ""}
  </section>
  <section class="card"><div class="row"><h2>Road sections</h2><span class="badge">${fmt(items.length)}</span></div><p class="sub">Select a section to inspect its traffic.</p><div id="sectionList"></div><div id="sectionInfo"></div></section></div>`;
@@ -117,6 +125,7 @@ function roadView() {
     const volume = new Map(totals(selectedRows, (r) => r.link));
     const values = items.map((x) => ({
       ...x,
+      points: dataset.layouts[x.id].aligned ?? x.points,
       n: volume.get(x.id),
       value: volume.has(x.id)
         ? volume.get(x.id) / (perLane ? x.lanes : 1)
@@ -155,6 +164,13 @@ function roadView() {
     const cap = geolocated ? 250 : grid || radial ? 12 : 8;
     let shown = values.length > cap ? sorted.slice(0, cap) : values;
     if (!shown.includes(focus)) shown[shown.length - 1] = focus;
+    if (geolocated) {
+      $("osmCredit").hidden =
+        !dataset.osm && !items.some((x) => dataset.layouts[x.id].aligned);
+      $("alignment").hidden = !street || current.sample;
+      if (street && !current.sample)
+        alignmentPanel(focus, dataset.layouts[focus.id], street, draw);
+    }
     streetItems = shown;
     if (street) street.update(shown, selected);
     let extra = "";
@@ -246,6 +262,7 @@ function roadView() {
   ${extra + pavement + paint + tags}
   ${geolocated || radial || grid ? '<g transform="translate(724 40)" fill="#b7cbea" text-anchor="middle" font-size="14"><text>N</text><path d="M0 6L-7 25 0 21 7 25Z"/></g>' : ""}
   <text x="18" y="${canvasHeight - 13}" font-size="13" fill="#b1c6e7">${layout} · ${suffix} ${hour !== "" ? hh(hour) : ""}</text>
+  ${geolocated && !$("osmCredit").hidden ? '<text x="742" text-anchor="end" y="467" font-size="12" fill="#b1c6e7">© OpenStreetMap contributors · openstreetmap.org/copyright</text>' : ""}
   </svg>${instructions}`;
     const top = sorted.slice(0, listLimit);
     $("sectionList").innerHTML =
@@ -301,6 +318,7 @@ function roadView() {
         street.destroy();
         street = null;
         $("street").hidden = true;
+        $("alignment").hidden = true;
         $("plan").hidden = false;
         $("streetToggle").textContent = "OpenStreetMap";
         return;
@@ -312,7 +330,7 @@ function roadView() {
         selected = selected === id ? null : id;
         draw();
       });
-      street.update(streetItems, selected);
+      draw();
     };
   if ($("scale"))
     $("scale").onchange = (e) => {
