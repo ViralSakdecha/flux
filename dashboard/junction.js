@@ -169,7 +169,7 @@ function junctionEditor(classic, projected = null) {
     <label>Circulation<select id="circulation"><option value="cw">Clockwise</option><option value="ccw">Counterclockwise</option></select></label></div>
     <p class="sub">One green approach at a time in row order. Actuated greens can end early after five seconds. The roundabout uses one entry stream per approach and uniformly distributed exits. Results are illustrative and exclude downstream queues.</p>
     <button class="primary">Compare layouts ${icon("arrow")}</button></form></section><div id="result"></div>`;
-  if (classic) $("classic").onclick = simulation;
+  if (classic) $("classic").onclick = () => simulation(true);
   $("openRoads").onclick = () => go("roads");
   let ring = false;
   const source = () => demandRows.filter((r) => r.j === $("sitePick").value);

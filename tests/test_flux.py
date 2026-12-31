@@ -1,4 +1,5 @@
 from collections import Counter
+from datetime import datetime, timedelta
 from pathlib import Path
 import subprocess
 import tempfile
@@ -76,6 +77,42 @@ class CSVTests(unittest.TestCase):
 
 
 class RoadTests(unittest.TestCase):
+    def test_jashoda_census(self):
+        rows = parse((BASE / 'dashboard/jashoda.csv').read_bytes())['rows']
+        self.assertEqual(len(rows), 72)
+        for index, row in enumerate(rows):
+            start = datetime(2024, 9, 21, 12) + timedelta(hours=index)
+            self.assertEqual((row['date'], row['hour']), (start.date().isoformat(), start.hour))
+            self.assertEqual(sum(row['mix'].values()), row['n'])
+        # Annexure 3 reports totals by direction for each noon-to-noon period.
+        totals = [sum(x['n'] for x in rows[i:i+24]) for i in (0, 24, 48)]
+        self.assertEqual(totals, [59857+54858, 51241+56065, 55726+60365])
+        self.assertEqual(sum(totals) / 3, 112704)
+
+    def test_iskcon_approaches(self):
+        d = parse((BASE / 'dashboard/iskcon.csv').read_bytes())
+        self.assertTrue(d['rate'])
+        self.assertFalse(d['pcu'])
+        self.assertEqual(sum(r['n'] for r in d['rows']), 6107)
+        self.assertEqual({r['s']: r['n'] for r in d['rows']},
+                         {'N': 1770, 'E': 1495, 'S': 1423, 'W': 1419})
+        self.assertEqual([a['lanes'] for a in d['layouts']], [4, 4, 4, 3])
+        for layout in d['layouts']:
+            lon, lat = layout['points'][-1]
+            self.assertAlmostEqual(lon, 72.5074, places=3)
+            self.assertAlmostEqual(lat, 23.0273, places=3)
+
+    def test_camera_units(self):
+        d = parse((BASE / 'dashboard/cameras.csv').read_bytes())
+        self.assertTrue(d['pcu'] and d['rate'])
+        self.assertFalse(d['timed'])
+        self.assertEqual(len(d['rows']), 11)
+        self.assertEqual(d['rows'][1]['capacity'], 3500)
+        for mismatch in [b'pcu_hr,capacity_vph', b'vehicles_per_hour,capacity_pcu_hr',
+                         b'count,capacity_pcu_hr', b'# no PCU/hour conversion\nvehicles_per_hour,capacity_pcu_hr']:
+            with self.assertRaisesRegex(ValueError, 'Match units'):
+                parse(mismatch + b'\n700,1400')
+
     def test_history(self):
         data = parse((BASE / 'dashboard/history.csv').read_bytes())
         self.assertEqual(len(data['rows']), 28 * 24 * 4)

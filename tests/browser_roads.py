@@ -140,6 +140,7 @@ class BrowserTests(unittest.TestCase):
     def test_edit_custom_and_invalidate_results(self):
         page = self.page
         page.click('#compare')
+        page.click('#classic')
         page.click('#customJunction')
         page.select_option('#preset', '5')
         page.click('#diagramRing')
@@ -152,6 +153,70 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(page.locator('#arms .approach').count(), 6)
         page.locator('#arms button').last.click()
         self.assertEqual(page.locator('#arms .approach').count(), 5)
+
+    def test_survey_map_and_junction(self):
+        page = self.page
+        page.route('https://tile.openstreetmap.org/**', lambda route: route.abort())
+        self.assertIn('6,107', page.locator('.cards').inner_text())
+        self.assertIn('North', page.locator('#chart').text_content())
+        page.click('#surveyAction')
+        page.click('#streetToggle')
+        self.assertEqual(page.locator('.overlay g').count(), 4)
+        page.click('button[data-link="0"]')
+        self.assertIn('1,770 veh/h', page.locator('#sectionInfo').inner_text())
+        page.click('nav [data-page="sim"]')
+        rates = page.locator('#arms [aria-label="Demand"]').all()
+        self.assertEqual([int(r.input_value()) for r in rates], [1770, 1495, 1423, 1419])
+        page.click('#experiment .primary')
+        results = page.locator('#result table').first.locator('tbody tr').all()
+        self.assertEqual(len(results), 3)
+        for row in results:
+            cells = row.locator('td').all_text_contents()
+            arrivals, entered, waiting = (int(s.replace(',', '')) for s in cells[1:4])
+            self.assertEqual(arrivals, entered + waiting)
+        page.click('#classic')
+        self.assertEqual(page.locator('#rates [name="1E"]').input_value(), '1495')
+
+    def test_survey_forecast_and_site_conditions(self):
+        page = self.page
+        page.click('nav [data-page="forecast"]')
+        page.click('#useSurvey')
+        page.wait_for_selector('#forecastCSV')
+        self.assertIn('114,191', page.locator('#prediction').inner_text())
+        self.assertIn('Additional history needed', page.locator('#prediction').inner_text())
+        self.assertEqual(page.locator('#modelDemand').count(), 0)
+        with page.expect_download() as forecast:
+            page.click('#forecastCSV')
+        with forecast.value.path().open(encoding='utf-8') as f:
+            readings = list(csv.DictReader(f))
+        self.assertEqual(len(readings), 168)
+        self.assertEqual({r['Days used'] for r in readings}, {'3'})
+        self.assertEqual(readings[18]['Estimate'], '7240')
+        page.click('nav [data-page="overview"]')
+        page.select_option('#Date', '')
+        self.assertIn('338,112', page.locator('.cards').inner_text())
+        with page.expect_download() as counts:
+            page.click('#export')
+            page.click('#csv')
+        by_class = parse(counts.value.path().read_bytes())['rows']
+        self.assertEqual(sum(r['n'] for r in by_class), 338112)
+        page.click('nav [data-page="congestion"]')
+        page.click('#useSurvey')
+        page.wait_for_selector('#conditionCSV')
+        self.assertIn('PCU/h', page.locator('#readings').inner_text())
+        self.assertNotIn('Hour', page.locator('#readings thead').inner_text())
+        self.assertEqual(page.locator('#readings tbody tr td:last-child').all_text_contents(), ['Slow'] * 11)
+        self.assertEqual(page.locator('#readings tbody tr').count(), 11)
+        self.assertIn('Camera 2', page.locator('#readings tbody tr').first.inner_text())
+        with page.expect_download() as export:
+            page.click('#export')
+            page.click('#csv')
+        again = parse(export.value.path().read_bytes())
+        self.assertTrue(again['pcu'])
+        self.assertEqual(again['rows'][0]['capacity'], 3000)
+        page.click('nav [data-page="sim"]')
+        page.wait_for_selector('#useSurvey')
+        self.assertEqual(page.locator('#experiment').count(), 0)
 
     def test_hour_and_segment_selection(self):
         page = self.page

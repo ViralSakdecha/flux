@@ -2,7 +2,7 @@
 
 A local traffic dashboard for mapping road sections, forecasting demand, checking slowdowns and comparing junction layouts.
 
-![Flux overview showing 22,329 vehicles, an evening peak and a breakdown by vehicle type](docs/overview.png)
+![Flux showing the four surveyed approaches to ISKCON junction in Ahmedabad](docs/ahmedabad.png)
 
 ## Start
 
@@ -26,7 +26,53 @@ Open [localhost:8090](http://127.0.0.1:8090). Use `python3` if needed. To change
 
 The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map and nearby street lookup need internet access.
 
-## Try a dataset
+## Explore Ahmedabad traffic
+
+Flux opens with **iskcon.csv**. Each historical dataset includes a source link and a CSV download. The three studies cover different places and periods. Keep them separate.
+
+| Dataset | What to open | Result |
+| --- | --- | --- |
+| [iskcon.csv](dashboard/iskcon.csv) | Road view → OpenStreetMap, then Simulation | 6,107 vehicles/hour across four approaches. North is busiest at 1,770 |
+| [jashoda.csv](dashboard/jashoda.csv) | Overview → All dates, then Forecast | 338,112 passages in 72 hours. Observed peak of 7,419 at 18:00 on September 21, 2024 |
+| [cameras.csv](dashboard/cameras.csv) | Congestion, then Data explorer | 11 site averages. Camera 2 has the lowest speed relative to free flow |
+
+### ISKCON junction
+
+The four directional rates and lane totals come from Tables 1 and 2 of [Alpana Jha's 2015 case study](https://www.ijsr.net/archive/v4i12/NOV152508.pdf) (CC BY). Flux sums the lane groups for each approach. The overlay places historical volumes on current surface streets and excludes the flyover. It does not reconstruct the 2015 road layout.
+
+![Incoming vehicles per hour on the ISKCON surface roads](docs/iskcon.png)
+
+Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The CSV includes the way IDs.
+
+**Compare layouts** uses the measured arrival rates and lane counts. The following 30-minute simulation used seed 42, 20-second greens, 3-second clearance and a 2-second headway. Individual arrivals, turns and queues are simulated.
+
+| Layout | Arrived | Entered | Still waiting | Mean entry delay |
+| --- | ---: | ---: | ---: | ---: |
+| Fixed signals | 3,117 | 2,766 | 351 | 119.9 s |
+| Actuated signals | 3,117 | 2,863 | 254 | 81.6 s |
+| Single-lane roundabout | 3,117 | 1,099 | 2,018 | 585.3 s |
+
+The high roundabout delay reflects the model's single circulating lane and single entry stream per arm. The signal models pool each approach's lanes. These assumptions limit real-world comparisons. **Classic controllers** uses the same four demand rates in a separate C++ model with its own timing and lane assumptions.
+
+### Jashoda Nagar Road
+
+The [September 2024 Ahmedabad Municipal Corporation census](https://www.scribd.com/document/890895423/2-Jashodanagar-Bridge-3-Day) is available as a third-party copy. Flux groups Annexure 2's 576 quarter-hour observations into 72 hourly totals. Direction headings are inconsistent, so both directions are combined. The vehicle groups are motorized two-wheelers, passenger and goods auto rickshaws, cars and taxis, buses, and all remaining classes.
+
+Each 24-hour survey period starts at noon local time. The totals of 114,715, 107,306 and 116,091 match the sum of the two directions in Annexure 3 and average **112,704 passages per 24 hours**. Calendar dates run from September 21 through 24 with partial first and last dates. The overview opens on September 22, the first full calendar day.
+
+![Seven-day baseline for the week after the Jashoda Nagar survey](docs/jashoda.png)
+
+The forecast uses three readings per clock hour and repeats one daily profile for September 25 through October 1, 2024. The sum of the hourly medians is **114,191 passages per day**, peaking at 7,240 at 18:00. This is a historical baseline. A fourth observation per hour is needed to test accuracy. Combined road counts cannot supply individual junction approaches.
+
+### Camera speeds
+
+The site averages come from Table 1 in the Data in Brief document by [Tsuboi and Yoshikawa (2019)](https://doi.org/10.17632/2dg8xgw622.1), adapted under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). These are measurements from ten cameras and one variable message sign site. The researchers fitted the free-flow speed and critical flow used as the capacity reference. Flux compares passenger car units per hour (PCU/h) with capacity in the same units.
+
+![Congestion screening for 11 Ahmedabad monitoring sites](docs/cameras.png)
+
+The 11 average speeds fall between 55.7% and 73.4% of estimated free flow. Flux flags all 11 as slow under its 80% threshold. None reach the severe threshold or critical flow. These averages cannot show the duration of congestion or current conditions. The table lacks precise coordinates, so Flux shows the sites schematically.
+
+## Other examples
 
 | File | Input | Result |
 | --- | --- | --- |
@@ -38,7 +84,7 @@ The server listens on loopback. Imports stay on your computer and clear from the
 
 The Nehrunagar figures come from a search excerpt described in the CSV. Signal timings are placeholders. The simulation treats each passenger car unit as one vehicle for this example.
 
-**Start with history.csv**. In **Road view**, switch **Total volume** to **Congestion** and enable **OpenStreetMap**. Then open **Forecast**, choose an hour, select **Review junction** and **Compare layouts**. Recreate the sample with `python dashboard/generate_history.py`. Its road paths come from OpenStreetMap. Counts, speeds, lane settings and capacities are illustrative.
+**Synthetic demo**. In **history.csv**, switch **Total volume** to **Congestion** in Road view and enable **OpenStreetMap**. Then open **Forecast**, choose an hour, select **Review junction** and **Compare layouts**. Recreate the sample with `python dashboard/generate_history.py`. Its road paths come from OpenStreetMap. Counts, speeds, lane settings and capacities are illustrative. This example tests features that need several weeks of observations for the same junction.
 
 ### Bring your own CSV
 
@@ -114,6 +160,8 @@ The error check withholds the last date and re-estimates its hours using earlier
 For one junction with 2–16 incoming approaches and vehicle counts or rates, select a forecast hour and click **Review junction**. Flux distributes the predicted total using each approach's share of traffic in the historical observations used for that hour. Review the rates, bearings and lane settings before comparing layouts.
 
 ## Check congestion
+
+For passenger car units, pair `pcu_hr` with `capacity_pcu_hr`. Flux rejects capacity and flow columns with mismatched units. The example below uses vehicles.
 
 ```csv
 date,hour,road,count,interval_minutes,speed_kmh,free_flow_kmh,capacity_vph

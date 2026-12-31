@@ -1,0 +1,14 @@
+# Ahmedabad site averages. Adapted from Tsuboi and Yoshikawa (2019) Table 1. https://doi.org/10.17632/2dg8xgw622.1 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+# Flow and speed measured. Free speed and critical flow fitted by the authors. No individual hours or verified coordinates.
+road,pcu_hr,speed_kmh,free_flow_kmh,capacity_pcu_hr
+Camera 1,1134,36,54.545,3000
+Camera 2,736,26,46.667,3500
+Camera 3,683,34,51.667,3100
+Camera 4,887,44,64,3200
+Camera 5,927,46,66.667,3000
+Camera 6,1185,39,61.538,4000
+Camera 7,921,39,56.667,3400
+Camera 8,766,47,64,3200
+Camera 9,644,47,68.571,2400
+Camera 10,613,37,55,2200
+VMS 3,1092,41,56.667,3400

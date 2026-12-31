@@ -20,7 +20,6 @@ function roadView() {
   };
   const hasLanes = dataset.layouts[0].lanes !== null;
   const canAssess =
-    !dataset.pcu &&
     (day || !rows[0].date) &&
     (dataset.rate ||
       (dataset.timed && rows.every((r) => r.interval != null))) &&
@@ -84,7 +83,9 @@ function roadView() {
         : "Segment schematic";
   const note = geolocated
     ? dataset.osm
-      ? "OpenStreetMap road geometry. Traffic values are illustrative."
+      ? dataset.survey
+        ? "Survey rates on OpenStreetMap surface approaches. Flyover traffic is not shown."
+        : "OpenStreetMap road geometry. Traffic values are illustrative."
       : "CSV coordinates. Check the path against nearby streets before using it."
     : grid
       ? "Assumes the simulator grid. Gray connectors have no reported volume."
@@ -115,7 +116,7 @@ function roadView() {
    )
    .join(
      "",
-   )}</div><p class="sub">Labels show ${current.sample ? "simulated" : "reported"} speed in km/h. Gray means no speed assessment.</p></div>
+   )}</div><p class="sub">Labels show ${current.sample && !dataset.survey ? "simulated" : "reported"} speed in km/h. Gray means no speed assessment.</p></div>
  ${hours.length > 1 ? `<div class="time-control"><button id="backHour" aria-label="Previous hour">‹</button><input type="range" min="0" max="${hours.length}" value="0" id="timeRange" aria-label="Reported hour"><button id="nextHour" aria-label="Next hour">›</button><strong id="timeLabel">All hours</strong></div>` : ""}
  </section>
  <section class="card"><div class="row"><h2>Road sections</h2><span class="badge">${fmt(items.length)}</span></div><p class="sub">Select a section to inspect its traffic.</p><div id="sectionList"></div><div id="sectionInfo"></div></section></div>`;

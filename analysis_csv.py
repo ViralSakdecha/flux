@@ -12,7 +12,7 @@ ALIASES = {
     'lanes': 'lanes lanecount numberoflanes',
     'speed': 'speedkmh speedkph avgspeedkmh averagespeedkmh',
     'free': 'freeflowkmh freeflowspeedkmh freeflowkph',
-    'capacity': 'capacityvph capacityvehiclesperhour hourlycapacity',
+    'capacity': 'capacityvph capacityvehiclesperhour hourlycapacity capacitypcuhr capacitypcuperhour',
     'interval': 'intervalminutes durationminutes',
     'bearing': 'bearing bearingdeg azimuth',
     'geometry': 'geometry wkt linestring',
@@ -28,6 +28,7 @@ ALIASES = {
     'kind': 'type class vehicletype vehicleclass category',
     'Car': 'cars car carcount',
     'Bike': 'bike bikes bikecount motorcycle motorcycles twowheelers',
+    'Auto rickshaw': 'autorickshaw autorickshaws',
     'Bus': 'bus buses buscount',
     'Truck': 'truck trucks truckcount',
     'Other': 'other others othercount',
@@ -162,6 +163,8 @@ def parse(data):
                     if width == 3 and fields[0].isdigit():
                         columns = {'j': 0, 's': 1, 'rate': 2}
                     else:
+                        # Comments only supply units for headerless legacy files.
+                        pcu = False
                         for i, name in enumerate(fields):
                             for field, aliases in ALIASES.items():
                                 if key(name) in aliases.split():
@@ -171,10 +174,14 @@ def parse(data):
                                     pcu |= key(name) in ('pcuhr', 'pcuperhour')
                         if 'geometry' in columns and columns.keys() & {'x1','x2','y1','y2'}:
                             raise ValueError('Use either a LINESTRING or endpoint columns')
-                        if not columns.keys() & {'rate','n','kind','Car','Bike','Bus','Truck','Other'}:
+                        if not columns.keys() & {'rate','n','kind','Car','Bike','Auto rickshaw','Bus','Truck','Other'}:
                             raise ValueError('Add a count, vehicles_per_hour, vehicle_type or vehicle class column')
                         if 'rate' in columns and 'n' in columns:
                             raise ValueError('Choose either counts or hourly rates in one file')
+                        if 'capacity' in columns:
+                            pcu_capacity = key(fields[columns['capacity']]).startswith('capacitypcu')
+                            if pcu_capacity != pcu or (pcu and 'rate' not in columns):
+                                raise ValueError('Match units: pcu_hr with capacity_pcu_hr or vehicle counts/rates with capacity_vph')
                         continue
                 if len(fields) != width:
                     raise ValueError(f'Expected {width} fields, found {len(fields)}')
@@ -200,7 +207,7 @@ def parse(data):
                 if layouts[segment_index] != layout:
                     raise ValueError('Conflicting geometry, bearing or lane count. Give each road section a unique segment_id')
                 day, hour, seconds = clock(get('time'), get('date'))
-                mix = {k: number(get(k)) for k in ('Car','Bike','Bus','Truck','Other') if k in columns}
+                mix = {k: number(get(k)) for k in ('Car','Bike','Auto rickshaw','Bus','Truck','Other') if k in columns}
                 metric = 'rate' if 'rate' in columns else 'n'
                 n = number(get(metric)) if metric in columns else (sum(mix.values()) if mix else 1)
                 if 'kind' in columns:

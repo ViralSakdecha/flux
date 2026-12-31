@@ -196,8 +196,18 @@ function sectionConditions(records, rate, confirmHour = false) {
 }
 
 function dataHelp(title, copy) {
+  const real = {
+    forecast: "jashoda.csv",
+    congestion: "cameras.csv",
+    sim: "iskcon.csv",
+  }[page];
   $("view").innerHTML =
-    `<section class="card missing-data"><i>${icon("chart", 30)}</i><h2>${title}</h2><p>${copy}</p><div class="actions"><button class="primary" id="useHistory">Try history.csv</button><button id="formatGuide">CSV guide</button></div></section>`;
+    `<section class="card missing-data"><i>${icon("chart", 30)}</i><h2>${title}</h2><p>${copy}</p><div class="actions"><button class="primary" id="useSurvey">Open ${surveys[real].title}</button><button id="useHistory">Synthetic demo</button><button id="formatGuide">CSV guide</button></div></section>`;
+  $("useSurvey").onclick = () =>
+    load(
+      files.find((f) => f.sample && f.name === real),
+      page,
+    );
   $("useHistory").onclick = () =>
     load(
       files.find((f) => f.sample && f.name === "history.csv"),
@@ -216,7 +226,7 @@ function forecastView() {
   if (!data || !data.forecasts[0].values.length) {
     dataHelp(
       "Add dated traffic history",
-      "Use ISO dates and at least three days with readings for the same clock hour on every selected section. Include full hours. Try the four-week sample to see the forecast and its accuracy check.",
+      "Use ISO dates and at least three days with readings for the same clock hour on every selected section. The Jashoda Nagar survey covers 72 consecutive hours.",
     );
     return;
   }
@@ -262,7 +272,7 @@ function forecastView() {
     ${statsCard("Forecast coverage", f.values.length + " / 24", "hours with enough history")}
     ${statsCard("Mean absolute error", data.mae === null ? "—" : fmt(data.mae), data.tested ? unit() + " · " + data.tested + " held-out hours" : "Additional history needed")}</div>
     <div class="split"><section class="card"><h2>Hourly prediction</h2><p class="sub">${labelDate(f.date)} · ${unit()}</p><div class="chart" id="chart"></div></section>
-    <section class="card"><h2>How to read this</h2>${insight("calendar", "Historical median", "At least three matching weekdays are used when available. Otherwise the model uses all supported dates at this hour.")}${insight("chart", "Observed range", "P10–P90 shows variation in the historical observations. Actual traffic may fall outside it.")}${insight("clock", "Accuracy check", "The model held out " + labelDate(data.end) + " and used only earlier dates to estimate that day. Missing sections are excluded from training hours.")}</section></div>
+    <section class="card"><h2>How to read this</h2>${insight("calendar", "Historical median", "At least three matching weekdays are used when available. Otherwise the model uses all supported dates at this hour.")}${insight("chart", "Observed range", "P10–P90 shows variation in the historical observations. Actual traffic may fall outside it.")}${insight("clock", "Accuracy check", data.tested ? "The model held out " + labelDate(data.end) + " and used only earlier dates to estimate that day. Missing sections are excluded from training hours." : "No hour on the last date has three earlier complete observations. More history is needed to measure forecast error.")}</section></div>
     ${data.omitted ? `<p class="warn">Excluded ${fmt(data.omitted)} incomplete time slots across the selected history.</p>` : ""}
     ${eligible ? `<section class="card report-head"><div><h2>Simulate forecast demand</h2><p class="sub">Use the forecast total and historical shares for each approach.</p></div><div class="actions"><select id="modelHour" aria-label="Forecast hour">${f.values.map((v) => `<option value="${v.hour}" ${v === peak ? "selected" : ""}>${hh(v.hour)} · ${fmt(v.estimate)}</option>`).join("")}</select><button class="primary" id="modelDemand">Review junction</button></div></section><div id="forecastExperiment"></div>` : ""}
     <section class="card"><h2>Hourly estimates</h2>${reportTable(
@@ -297,13 +307,12 @@ function forecastView() {
 }
 function congestionView() {
   if (
-    dataset.pcu ||
     !["speed", "free", "capacity"].every((k) => Object.hasOwn(rows[0], k)) ||
     (!dataset.timed && !dataset.rate)
   ) {
     dataHelp(
       "Add speed and capacity readings",
-      "Include speed_kmh, free_flow_kmh and capacity_vph for each section, with hourly vehicle counts or vehicles_per_hour. Capacity is the combined vehicle rate across the reported lanes. PCU rates require conversion before analysis.",
+      "Include speed_kmh and free_flow_kmh for each section. Use capacity_vph with hourly vehicle counts or rates, or capacity_pcu_hr with pcu_hr. Keep both rates in the same unit.",
     );
     return;
   }
@@ -328,19 +337,19 @@ function congestionView() {
     );
     const headers = [
       "Section",
-      "Date",
-      "Hour",
-      "Vehicles/h",
+      ...(rows[0].date ? ["Date"] : []),
+      ...(dataset.timed ? ["Hour"] : []),
+      dataset.pcu ? "PCU/h" : "Vehicles/h",
       "Speed km/h",
       "Free km/h",
-      "Capacity/h",
+      dataset.pcu ? "Capacity PCU/h" : "Capacity/h",
       "V/C",
       "Status",
     ];
     const results = sorted.map((x) => [
       locationName(x.r),
-      x.r.date,
-      x.r.hour === null ? "" : hh(x.r.hour),
+      ...(rows[0].date ? [x.r.date] : []),
+      ...(dataset.timed ? [hh(x.r.hour)] : []),
       x.load === undefined ? "" : x.n,
       x.speed == null ? "" : +x.speed.toFixed(1),
       x.r.free ?? "",
@@ -349,8 +358,8 @@ function congestionView() {
       x.state,
     ]);
     $("conditions").innerHTML =
-      `<div class="cards">${statsCard("Evaluated", fmt(valid.length) + " / " + fmt(all.length), "section and hour pairs")}${statsCard("Slow readings", fmt(slow.length), "below 80% of free flow")}${statsCard("Severe slowdowns", fmt(slow.filter((x) => x.ratio < 0.5).length), "below 50% of free flow")}${statsCard("At or over capacity", fmt(saturated.length), "volume / capacity ≥ 1")}</div>
-    <section class="card"><div class="row"><h2>Hourly conditions</h2><select id="conditionFilter" aria-label="Filter conditions"><option value="">All readings</option>${unique(
+      `<div class="cards">${statsCard("Evaluated", fmt(valid.length) + " / " + fmt(all.length), dataset.timed ? "section and hour pairs" : "site readings")}${statsCard("Slow readings", fmt(slow.length), "below 80% of free flow")}${statsCard("Severe slowdowns", fmt(slow.filter((x) => x.ratio < 0.5).length), "below 50% of free flow")}${statsCard("At or over capacity", fmt(saturated.length), "volume / capacity ≥ 1")}</div>
+    <section class="card"><div class="row"><h2>${dataset.timed ? "Hourly conditions" : "Site conditions"}</h2><select id="conditionFilter" aria-label="Filter conditions"><option value="">All readings</option>${unique(
       all.map((x) => x.state),
     )
       .map((s) => `<option>${s}</option>`)

@@ -145,6 +145,25 @@ aside button.active {
   gap: 10px;
   padding: 9px 8px;
 }
+#source:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  background: #e7f2fc;
+  color: #174071;
+  border-radius: 10px;
+  font-size: 14px;
+}
+#source > div {
+  flex: 1 1 320px;
+}
+#source .sub {
+  margin-top: 4px;
+  color: #3c5572;
+}
 #files button > span {
   text-align: left;
 }

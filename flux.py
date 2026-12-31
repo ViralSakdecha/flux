@@ -12,6 +12,8 @@ from analysis_csv import number, parse
 BASE = Path(__file__).resolve().parent
 BINARY = BASE / ('traffic.exe' if os.name == 'nt' else 'traffic')
 FILES = {'/': 'dashboard/index.html', '/app.js': 'dashboard/app.js', '/style.css': 'dashboard/style.css',
+         '/iskcon.csv': 'dashboard/iskcon.csv', '/jashoda.csv': 'dashboard/jashoda.csv',
+         '/cameras.csv': 'dashboard/cameras.csv',
          '/nehrunagar.json': 'dashboard/nehrunagar.json', '/match.js': 'dashboard/match.js',
          '/analysis.js': 'dashboard/analysis.js', '/junction.js': 'dashboard/junction.js',
          '/street.js': 'dashboard/street.js', '/history.csv': 'dashboard/history.csv',

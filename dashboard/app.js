@@ -42,6 +42,9 @@ const palette = [
 ];
 const names = { N: "North", E: "East", S: "South", W: "West" };
 const samples = [
+  "iskcon.csv",
+  "jashoda.csv",
+  "cameras.csv",
   "sample.csv",
   "history.csv",
   "roads.csv",
@@ -50,11 +53,45 @@ const samples = [
 ];
 const files = samples.map((name) => ({ name, sample: true }));
 const examples = {
+  "iskcon.csv": "Ahmedabad · junction",
+  "jashoda.csv": "Ahmedabad · 72 hours",
+  "cameras.csv": "Ahmedabad · site speeds",
   "sample.csv": "One day · vehicle mix",
   "history.csv": "Four weeks · all features",
   "roads.csv": "Curved roads · two hours",
   "counts.csv": "Grid · hourly rates",
   "nehrunagar.csv": "Single junction · PCU rates",
+};
+const surveys = {
+  "iskcon.csv": {
+    title: "ISKCON junction",
+    credit: "Alpana Jha (2015), Tables 1–2, CC BY",
+    detail:
+      "Published in 2015. Four incoming flows and lane counts from the survey. The map shows present-day surface roads. Signal timings and queues are simulated.",
+    url: "https://www.ijsr.net/archive/v4i12/NOV152508.pdf",
+    action: "roads",
+    label: "View roads",
+  },
+  "jashoda.csv": {
+    title: "Jashoda Nagar Road",
+    credit:
+      "Ahmedabad Municipal Corporation (2024), Annexure 2, hourly sums across both directions",
+    detail:
+      "Both directions combined, noon Sep 21 to noon Sep 24, 2024. The first and last dates are partial. Three observations per hour support a baseline forecast only.",
+    url: "https://www.scribd.com/document/890895423/2-Jashodanagar-Bridge-3-Day",
+    action: "forecast",
+    label: "View forecast",
+  },
+  "cameras.csv": {
+    title: "Ahmedabad camera study",
+    credit:
+      "Tsuboi and Yoshikawa (2019), Table 1, CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
+    detail:
+      "Study averages published in 2019. Flows in passenger car units and speeds were measured. The authors estimated free speed and critical flow. Sites are separate, with no verified coordinates.",
+    url: "https://doi.org/10.17632/2dg8xgw622.1",
+    action: "congestion",
+    label: "Check speeds",
+  },
 };
 const dialog = document.querySelector("dialog");
 let current,
@@ -119,7 +156,9 @@ $("guide").onclick = () =>
 <p>Use <code>count</code> instead of class columns for totals. With just <code>vehicle_type</code>, each row counts as one vehicle. Counts are summed within each clock hour. Include zero-count rows to mark quiet hours.</p>
 <h3>Hourly demand</h3><p><code>junction,side,vehicles_per_hour<br>1,N,450</code></p><p>Headerless three-column files use this format. Use N, E, S or W for simulation. Only use rates from the same observation period together.</p>
 <h3>Roads</h3><p>Add road, segment_id, direction and lanes. For curves use a quoted WKT LINESTRING in longitude latitude order. For straight sections use start_lat, start_lon, end_lat and end_lon. Without coordinates use bearing in degrees clockwise from north.</p>
-<h3>Forecast and congestion</h3><p>Use dated, hourly observations from multiple days. Add speed_kmh, free_flow_kmh and capacity_vph for each section. Capacity covers all lanes in that direction.</p><a class="button" href="/history.csv" download>History sample</a>
+<h3>Ahmedabad surveys</h3><p>Use Jashoda Nagar for forecasts, ISKCON for maps and simulation, and site averages for congestion.</p>
+<a class="button" href="/jashoda.csv" download>Hourly counts</a><a class="button" href="/iskcon.csv" download>ISKCON</a><a class="button" href="/cameras.csv" download>Site averages</a>
+<h3>Forecast and congestion</h3><p>Use dated, hourly observations from multiple days. Add speed_kmh, free_flow_kmh and capacity_vph for each section. For passenger car units use pcu_hr with capacity_pcu_hr. Capacity covers all lanes in that direction.</p><a class="button" href="/history.csv" download>Synthetic history</a>
 <a class="button" href="/sample.csv" download>Counts</a><a class="button" href="/counts.csv" download>Rates</a><a class="button" href="/roads.csv" download>Roads</a>`,
   );
 function importFile() {
@@ -190,7 +229,10 @@ async function load(item, target = "overview") {
     }
     data.osm =
       item.sample &&
-      ["history.csv", "roads.csv", "nehrunagar.csv"].includes(item.name);
+      ["iskcon.csv", "history.csv", "roads.csv", "nehrunagar.csv"].includes(
+        item.name,
+      );
+    data.survey = item.sample && surveys[item.name];
     if (id !== request) return;
     dialog.close();
     if (!files.includes(item)) files.unshift(item);
@@ -201,6 +243,8 @@ async function load(item, target = "overview") {
     offset = 0;
     if (data.rate || data.rows.some((r) => r.date))
       day = unique(data.rows.map((r) => r.date))[0];
+    // The count starts at noon. Start the overview on the first full calendar day.
+    if (data.survey && item.name === "jashoda.csv") day = "2024-09-22";
     page = target;
     render();
   } catch (e) {
@@ -250,6 +294,13 @@ function render() {
     sim: "Signal simulation",
   }[page];
   const d = dataset;
+  const source = d.survey;
+  $("source").hidden = !source;
+  $("source").innerHTML = source
+    ? `<div><strong>${source.title}</strong> · <a href="${source.url}" target="_blank" rel="noreferrer">Source</a> · <a href="/${current.name}" download>Download CSV</a>
+    <div class="sub">${source.detail}</div></div>${page === "overview" ? `<button id="surveyAction">${source.label}</button>` : ""}`
+    : "";
+  if ($("surveyAction")) $("surveyAction").onclick = () => go(source.action);
   const dates = unique(d.rows.map((r) => r.date));
   const history = page === "forecast";
   const daily = d.rows.filter((r) => history || !day || r.date === day);
@@ -279,7 +330,7 @@ function render() {
     icon("file", 15) +
     esc(current.name) +
     (current.sample
-      ? `<span class="badge">${current.name === "nehrunagar.csv" ? "Unverified example" : "Synthetic sample"}</span>`
+      ? `<span class="badge">${source ? "Historical survey" : current.name === "nehrunagar.csv" ? "Unverified example" : "Synthetic sample"}</span>`
       : "") +
     ` · ${fmt(rows.length)} rows`;
   $("filters").innerHTML =
@@ -363,7 +414,7 @@ function render() {
         `Incomplete section-hours · ${partial}. Counts remain visible. Only complete hours feed forecasts, congestion estimates and simulation demand.`,
       );
   }
-  if (d.pcu)
+  if (d.pcu && !d.survey)
     warnings.push(
       "PCU inputs. The simulator approximates one passenger car unit as one vehicle. Verify the source and timing assumptions.",
     );
@@ -429,7 +480,7 @@ function mixChart(mix, sum, hasMix) {
     cursor += len;
     return arc;
   });
-  return `<section class="card"><h2>${hasMix ? "Vehicle mix" : "Traffic share"}</h2><div class="sub">${hasMix ? "Distribution by vehicle type" : "Distribution by approach"}</div>
+  return `<section class="card"><h2>${hasMix ? "Vehicle mix" : "Traffic share"}</h2><div class="sub">${hasMix ? "Distribution by vehicle type" : dataset.hasSide ? "Distribution by approach" : "Distribution by location"}</div>
  <div class="ring"><svg width="176" height="176" viewBox="0 0 180 180"><g transform="rotate(-90 90 90)" fill="none" stroke-width="25"><circle cx="90" cy="90" r="72" stroke="#f2f5fa"/>${arcs.join("")}</g></svg><div><strong>${fmt(sum)}</strong><small>${unit()}</small></div></div>
  <div class="legend">${mix.map(([k, n], i) => `<div class="key" title="${fmt(n)} ${unit()}"><span class="dot" style="background:${palette[i]}"></span>${esc(k)}<b>${pct(n, sum)}</b></div>`).join("")}</div></section>`;
 }
@@ -438,11 +489,17 @@ function insight(ico, title, desc) {
 }
 function overview() {
   const d = dataset;
-  const sites = totals(rows, locationName);
+  const oneSite =
+    d.hasSide &&
+    !rows[0].road &&
+    !rows[0].segment &&
+    rows.every((r) => r.j === rows[0].j);
+  const siteLabel = oneSite ? (r) => names[r.s] || r.s : locationName;
+  const sites = totals(rows, siteLabel);
   const timed = d.timed && !d.rate,
     byDate = !day && rows[0].date;
   const hourly = totals(rows, (r) =>
-    byDate ? r.date : timed ? hh(r.hour) : locationName(r),
+    byDate ? r.date : timed ? hh(r.hour) : siteLabel(r),
   );
   const peak = hourly[0];
   const series =
@@ -461,8 +518,9 @@ function overview() {
       "Remaining",
       mix.slice(5).reduce((v, r) => v + r[1], 0),
     ]);
-  const period = byDate ? "day" : timed ? "hour" : "approach";
-  const vals = series.slice(0, 48).map((x) => x[1]);
+  const section = d.hasSide ? "Approach" : "Location";
+  const period = byDate ? "day" : timed ? "hour" : section.toLowerCase();
+  const vals = timed || byDate ? series.slice(0, 48).map((x) => x[1]) : [];
   const high = vals.map((n, i) => Math.max(...vals.slice(0, i + 1)));
   const avg = vals.map(
     (n, i) => vals.slice(0, i + 1).reduce((a, b) => a + b, 0) / (i + 1),
@@ -511,11 +569,11 @@ function overview() {
     ),
   ];
   $("view").innerHTML = `<div class="cards">${cards.join("")}</div>
- <div class="split"><section class="card"><div class="chart-head"><div><h2>Traffic volume</h2><div class="sub">${timed || byDate ? "Reported " + unit() + " by " + period : "Demand by approach · " + unit()}${series.length > 60 ? " · first 60" : ""}</div></div>
+ <div class="split"><section class="card"><div class="chart-head"><div><h2>Traffic volume</h2><div class="sub">${timed || byDate ? "Reported " + unit() + " by " + period : "Demand by " + period + " · " + unit()}${series.length > 60 ? " · first 60" : ""}</div></div>
  <div class="select">${icon("chart", 15)}<select aria-label="Chart type" id="chartType"><option value="line">Line chart</option><option value="bar">Bar chart</option></select></div></div><div class="chart" id="chart"></div></section>
  ${mixChart(mix, sum, hasMix)}</div>
- <div class="split"><section class="card"><div class="row"><h2>Approach breakdown</h2><button class="text-btn" id="details">View data ${icon("arrow", 15)}</button></div>
- <div class="table"><table><thead><tr><th>Approach</th><th>${d.rate ? unit() : "Vehicles"}</th><th>Share</th></tr></thead><tbody>${sites
+ <div class="split"><section class="card"><div class="row"><h2>${section} breakdown</h2><button class="text-btn" id="details">View data ${icon("arrow", 15)}</button></div>
+ <div class="table"><table><thead><tr><th>${section}</th><th>${d.rate ? unit() : "Vehicles"}</th><th>Share</th></tr></thead><tbody>${sites
    .slice(0, 8)
    .map(
      ([k, n]) =>
@@ -669,9 +727,16 @@ const resultFields = [
   "Refused",
 ];
 let scenario = null;
-function simulation() {
+function simulation(classic = false) {
   scenario = null;
   const d = dataset;
+  if (d.survey && current.name !== "iskcon.csv") {
+    dataHelp(
+      "Choose junction demand",
+      "This study does not identify incoming vehicle flows for a junction. Use the four ISKCON approaches to compare layouts.",
+    );
+    return;
+  }
   if (!day && rows[0].date) {
     $("view").innerHTML =
       '<section class="card">Select a single date above to compare signals.</section>';
@@ -686,8 +751,8 @@ function simulation() {
       d.layouts[r.link].lanes !== null ||
       !Object.hasOwn(names, r.s),
   );
-  if (custom) {
-    junctionEditor(false);
+  if (custom && !classic) {
+    junctionEditor(Boolean(d.survey));
     return;
   }
   const peak = totals(rows, (r) => r.hour)[0][0];
@@ -838,7 +903,7 @@ $("export").onclick = () => {
         "geometry",
         "speed_kmh",
         "free_flow_kmh",
-        "capacity_vph",
+        dataset.pcu ? "capacity_pcu_hr" : "capacity_vph",
         "interval_minutes",
       ],
     ];
@@ -894,6 +959,15 @@ $("export").onclick = () => {
         ].includes(i),
     );
     const output = records.map((r) => r.filter((_, i) => keep[i]));
+    if (dataset.survey)
+      output.unshift([
+        "# Adapted traffic data · " +
+          dataset.survey.title +
+          " · " +
+          dataset.survey.credit +
+          " · " +
+          dataset.survey.url,
+      ]);
     if (dataset.osm && dataset.layouts[0].points)
       output.unshift([
         "# Geometry © OpenStreetMap contributors, https://www.openstreetmap.org/copyright · ODbL 1.0 https://opendatacommons.org/licenses/odbl/1-0/",
