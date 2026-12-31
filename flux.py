@@ -12,6 +12,8 @@ from analysis_csv import number, parse
 BASE = Path(__file__).resolve().parent
 BINARY = BASE / ('traffic.exe' if os.name == 'nt' else 'traffic')
 FILES = {'/': 'dashboard/index.html', '/app.js': 'dashboard/app.js', '/style.css': 'dashboard/style.css',
+         '/workspace.js': 'dashboard/workspace.js', '/workspace.css': 'dashboard/workspace.css',
+         '/InterVariable.woff2': 'dashboard/InterVariable.woff2', '/iskcon-map.svg': 'dashboard/iskcon-map.svg',
          '/iskcon.csv': 'dashboard/iskcon.csv', '/jashoda.csv': 'dashboard/jashoda.csv',
          '/cameras.csv': 'dashboard/cameras.csv',
          '/nehrunagar.json': 'dashboard/nehrunagar.json', '/match.js': 'dashboard/match.js',
@@ -19,7 +21,7 @@ FILES = {'/': 'dashboard/index.html', '/app.js': 'dashboard/app.js', '/style.css
          '/street.js': 'dashboard/street.js', '/history.csv': 'dashboard/history.csv',
          '/roads.js': 'dashboard/roads.js', '/roads.csv': 'dashboard/roads.csv',
          '/sample.csv': 'dashboard/sample.csv', '/counts.csv': 'counts.csv', '/nehrunagar.csv': 'nehrunagar.csv'}
-TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.json':'application/json', '.css': 'text/css', '.csv': 'text/csv'}
+TYPES = {'.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.html': 'text/html', '.js': 'text/javascript', '.json':'application/json', '.css': 'text/css', '.csv': 'text/csv'}
 
 
 def compare(body):
@@ -54,7 +56,7 @@ def compare(body):
 class Handler(BaseHTTPRequestHandler):
     def send_bytes(self, content, mime, status=200):
         self.send_response(status)
-        self.send_header('Content-Type', mime + '; charset=utf-8')
+        self.send_header('Content-Type', mime if mime.startswith('font/') else mime + '; charset=utf-8')
         self.send_header('Content-Length', str(len(content)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')

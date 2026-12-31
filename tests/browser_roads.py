@@ -36,6 +36,69 @@ class BrowserTests(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def test_comparison_coverage_export_and_drilldown(self):
+        page = self.page
+        page.click('[data-page="compare"]')
+        page.click('#useSurvey')
+        page.wait_for_selector('#daysCSV')
+        self.assertEqual(page.input_value('#fromDate'), '2024-09-22')
+        self.assertEqual(page.input_value('#toDate'), '2024-09-23')
+        for total in ('107,023', '114,933', '+7,910', '+7.4%'):
+            self.assertIn(total, page.locator('#dayResults .cards').inner_text())
+        self.assertIn('+930', page.locator('#slice').inner_text())
+        page.click('#swap')
+        with page.expect_download() as report:
+            page.click('#daysCSV')
+        with report.value.path().open(encoding='utf-8') as handle:
+            hours = list(csv.DictReader(handle))
+        self.assertEqual(len(hours), 24)
+        self.assertEqual(int(hours[18]['change']), -930)
+        page.select_option('#fromDate', '2024-09-22')
+        self.assertTrue(page.is_disabled('#daysCSV'))
+        page.select_option('#fromDate', '2024-09-21')
+        self.assertIn('12 / 24', page.locator('#dayResults .cards').inner_text())
+        page.select_option('#toDate', '2024-09-24')
+        self.assertIn('No complete hours', page.locator('#dayResults').inner_text())
+        page.select_option('#toDate', '2024-09-22')
+        page.click('[data-slot="18"]')
+        page.click('#slice button')
+        self.assertEqual(page.locator('#records tbody tr').count(), 1)
+        self.assertIn('6,310', page.locator('#records tbody').inner_text())
+
+    def test_mobile_map_turns_and_explorer(self):
+        page = self.page
+        page.set_viewport_size({'width': 375, 'height': 812})
+        page.click('button.arm-label[data-arm=W]')
+        self.assertEqual(page.input_value('#focusArm'), 'W')
+        self.assertIn('1,419', page.locator('#turnMix').inner_text())
+        self.assertIn('991', page.locator('#turnMix').inner_text())
+        page.click('.demand-row[data-arm=W]')
+        self.assertIn('6,107', page.locator('#turnMix').inner_text())
+        self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), 375)
+        page.click('#menu')
+        page.click('[data-page=data]')
+        self.assertFalse(page.is_visible('#drawer'))
+        page.get_by_role('button', name='Through').click()
+        self.assertIn('East', page.locator('#records tbody tr').first.inner_text())
+        page.get_by_role('button', name='Through').click()
+        self.assertIn('North', page.locator('#records tbody tr').first.inner_text())
+        page.fill('#search', 'unmatched')
+        self.assertTrue(page.is_visible('.no-results'))
+        self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), 375)
+
+    def test_uploaded_turns_use_schematic_and_no_survey_credit(self):
+        page = self.page
+        data = b'junction,side,vehicles_per_hour,lanes,left_vph,through_vph,right_vph\n'
+        data += b'Square,N,0,1,0,0,0\nSquare,S,42,2,1,40,1\nSquare,E,42,2,5,30,7\nSquare,W,12,1,4,4,4\n'
+        page.set_input_files('#file', {'name': 'iskcon.csv', 'mimeType': 'text/csv', 'buffer': data})
+        page.wait_for_selector('.map-caption:has-text("Schematic")')
+        self.assertEqual(page.locator('#chart image').count(), 0)
+        self.assertIn('Tie', page.locator('.cards').inner_text())
+        page.select_option('#focusArm', 'N')
+        self.assertNotIn('NaN', page.locator('#view').inner_html())
+        self.assertEqual(page.locator('#turnMix .ring b').inner_text(), '0')
+
+
     def test_forecast_and_capacity_export(self):
         page = self.page
         page.click('[data-page="forecast"]')

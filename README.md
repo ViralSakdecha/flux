@@ -18,31 +18,36 @@ Open [localhost:8090](http://127.0.0.1:8090). Use `python3` if needed. To change
 
 - **Overview** shows hourly volume, peak demand, average volume, traffic shares and vehicle mix when available.
 - **Road view** draws the supplied geometry or a labeled schematic. You can add an OpenStreetMap background, view congestion and save the offline drawing as SVG.
+- **Compare days** measures the change between two dates over the same hours and sections. Select a pair of bars to inspect the underlying observations or download the hourly comparison.
 - **Forecast** estimates the next seven days from historical readings and checks error on the last observed day.
 - **Congestion** compares vehicle speeds and traffic volume with free-flow speeds and capacity.
-- **Data explorer** lets you search observations, check source line numbers and export the selection as a normalized CSV.
+- **Data explorer** lets you search observations, sort by available fields such as lane count, turns and speed, check source line numbers and export the selection as a normalized CSV.
 - **Simulation** lets you design a junction and compare signals with a roundabout in your browser. The optional C++ engine adds the classic controller comparison.
 - **Export** opens CSV and print options. Select Save as PDF in the browser print dialog to keep a report.
 
-The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map and nearby street lookup need internet access.
+The interface uses a local copy of [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](dashboard/INTER-LICENSE.txt). The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map and nearby street lookup need internet access.
 
 ## Explore Ahmedabad traffic
 
-Flux opens with **iskcon.csv**. Each historical dataset includes a source link and a CSV download. The three studies cover different places and periods. Keep them separate.
+Flux opens with **iskcon.csv**. Open **Data details** for the source, survey limitations and CSV download. The three studies cover different places and periods. Keep them separate.
 
 | Dataset | What to open | Result |
 | --- | --- | --- |
 | [iskcon.csv](dashboard/iskcon.csv) | Road view → OpenStreetMap, then Simulation | 6,107 vehicles/hour across four approaches. North is busiest at 1,770 |
-| [jashoda.csv](dashboard/jashoda.csv) | Overview → All dates, then Forecast | 338,112 passages in 72 hours. Observed peak of 7,419 at 18:00 on September 21, 2024 |
+| [jashoda.csv](dashboard/jashoda.csv) | Compare days → Forecast | 338,112 passages in 72 hours. Observed peak of 7,419 at 18:00 on September 21, 2024 |
 | [cameras.csv](dashboard/cameras.csv) | Congestion, then Data explorer | 11 site averages. Camera 2 has the lowest speed relative to free flow |
 
 ### ISKCON junction
 
 The four directional rates, turning movements and lane totals come from Tables 1 and 2 of [Alpana Jha's 2015 case study](https://www.ijsr.net/archive/v4i12/NOV152508.pdf) (CC BY). The survey ran from 09:00 to 11:00. The overlay places historical volumes on current surface streets and excludes the flyover. It does not reconstruct the 2015 road layout.
 
+Select a direction on the overview map or in the approach table to see its turning movements. North has the highest volume at 1,770 vehicles/hour across four lanes. West has 1,419 across three lanes, or **473 vehicles/hour per lane** compared with 442.5 on North. The comparison assumes equal use of each lane. It cannot establish congestion or available capacity.
+
+To try this with your own data, include four rows for the same junction and period with `side` (N, E, S, W), `vehicles_per_hour`, `lanes`, `left_vph`, `through_vph` and `right_vph`. Flux shows a directional schematic for uploads. Open **Road view** to inspect the supplied geometry.
+
 ![Incoming vehicles per hour on the ISKCON surface roads](docs/iskcon.png)
 
-Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The CSV includes the way IDs.
+Offline [overview map](dashboard/iskcon-map.svg) and geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The CSV includes the way IDs.
 
 Open **Simulation → View turn rates** to inspect the survey. The roundabout model samples exits using each approach's observed left, through and right shares. Uncheck **Use CSV turn shares** to compare uniform exits with the same arrivals.
 
@@ -64,6 +69,12 @@ The high roundabout delay reflects the model's single circulating lane and singl
 The [September 2024 Ahmedabad Municipal Corporation census](https://www.scribd.com/document/890895423/2-Jashodanagar-Bridge-3-Day) is available as a third-party copy. Flux groups Annexure 2's 576 quarter-hour observations into 72 hourly totals. Direction headings are inconsistent, so both directions are combined. The vehicle groups are motorized two-wheelers, passenger and goods auto rickshaws, cars and taxis, buses, and all remaining classes.
 
 Each 24-hour survey period starts at noon local time. The totals of 114,715, 107,306 and 116,091 match the sum of the two directions in Annexure 3 and average **112,704 passages per 24 hours**. Calendar dates run from September 21 through 24 with partial first and last dates. The overview opens on September 22, the first full calendar day.
+
+**Compare days** opens on the two full calendar days. September 23 recorded **114,933** passages, up **7,910 (+7.4%)** from 107,023 on September 22. The largest difference occurred from 18:00 to 19:00, when counts rose from 6,310 to 7,240.
+
+![Comparison of September 22 and 23, 2024, on Jashoda Nagar Road](docs/days.png)
+
+Flux compares only hours with readings for all sections present on either chosen date. Explicit intervals must cover the full hour without gaps or overlaps. Without interval lengths, Flux flags the assumption that a reported hour is complete. Missing hours stay blank in the comparison CSV, measured zeros are retained, and changes from zero have no percentage. September 21 and 24 have no matching hours.
 
 ![Seven-day baseline for the week after the Jashoda Nagar survey](docs/jashoda.png)
 

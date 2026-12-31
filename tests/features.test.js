@@ -283,3 +283,54 @@ test("OSM projection centers at the equator, wraps longitude, and clamps latitud
   assert.ok(Math.abs(mercator([10, 90], 0.5)[1]) < 1e-8);
   assert.ok(mercator([10, 45], 0.5)[1] < 0.5);
 });
+const { compareDays } = require("../dashboard/analysis.js");
+const count = (date, hour, link, n, interval = 60, seconds = 0) => ({
+  date,
+  hour,
+  link,
+  n,
+  interval,
+  seconds,
+});
+test("comparison keeps true zeros and excludes missing or partial sections on either date", () => {
+  const sample = [
+    count("a", 0, 0, 0),
+    count("b", 0, 0, 12),
+    count("a", 0, 1, 0),
+    count("b", 0, 1, 8),
+    count("a", 1, 0, 10),
+    count("a", 1, 1, 10),
+    count("b", 1, 0, 19),
+    count("a", 2, 0, 20, 15),
+    count("a", 2, 1, 9),
+    count("b", 2, 1, 11),
+    count("b", 2, 0, 20),
+    count("c", 2, 3, 1),
+  ];
+  const report = compareDays(sample, "a", "b");
+  assert.deepEqual(
+    report.matched.map((r) => r.hour),
+    [0],
+  );
+  assert.equal(report.before, 0);
+  assert.equal(report.after, 20);
+  assert.equal(report.percent, null);
+  assert.equal(report.hours[1].after, null);
+  assert.equal(report.hours[2].before, null);
+  assert.equal(report.hours.length, 24);
+});
+test("comparison sums subintervals and handles disjoint samples and duplicate dates", () => {
+  const sample = [
+    count("a", 7, 1, 25, 30),
+    count("a", 7, 1, 15, 30, 1800),
+    count("b", 7, 1, 30),
+  ];
+  const report = compareDays(sample, "a", "b");
+  assert.equal(report.percent, -25);
+  assert.equal(report.matched[0].delta, -10);
+  assert.equal(compareDays(sample, "a", "a").matched.length, 0);
+  assert.equal(
+    compareDays([...sample, count("a", 7, 2, 1)], "a", "b").matched.length,
+    0,
+  );
+});

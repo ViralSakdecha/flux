@@ -268,8 +268,48 @@ function sectionConditions(records, rate, confirmHour = false) {
   );
 }
 
+// Require the same set of sections in each clock hour, even if an entire
+// section is absent on one date. Preserve observed zero separately from gaps.
+function compareDays(records, from, to) {
+  const selected =
+    from === to ? [] : records.filter((r) => r.date === from || r.date === to);
+  const sections = new Set(selected.map((r) => r.link)).size;
+  const totals = new Map();
+  for (const group of grouped(selected, (r) => r.date + "/" + r.hour)) {
+    const links = grouped(group, (r) => r.link);
+    if (links.length !== sections || !links.every(coversHour)) continue;
+    totals.set(
+      group[0].date + "/" + group[0].hour,
+      group.reduce((sum, r) => sum + r.n, 0),
+    );
+  }
+  const hours = Array.from({ length: 24 }, (_, hour) => {
+    const before = totals.get(from + "/" + hour) ?? null;
+    const after = totals.get(to + "/" + hour) ?? null;
+    return {
+      hour,
+      before,
+      after,
+      delta: before == null || after == null ? null : after - before,
+    };
+  });
+  const matched = hours.filter((h) => h.delta != null);
+  const before = matched.reduce((n, h) => n + h.before, 0);
+  const after = matched.reduce((n, h) => n + h.after, 0);
+  return {
+    hours,
+    matched,
+    before,
+    after,
+    sections,
+    percent: before ? ((after - before) * 100) / before : null,
+    assumed: selected.some((r) => r.interval == null),
+  };
+}
+
 function dataHelp(title, copy) {
   const real = {
+    compare: "jashoda.csv",
     forecast: "jashoda.csv",
     congestion: "cameras.csv",
     sim: "iskcon.csv",
@@ -492,4 +532,9 @@ function congestionView() {
   draw();
 }
 if (typeof module !== "undefined")
-  module.exports = { trafficForecast, sectionConditions, coversHour };
+  module.exports = {
+    trafficForecast,
+    sectionConditions,
+    coversHour,
+    compareDays,
+  };

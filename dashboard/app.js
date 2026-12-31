@@ -1,5 +1,9 @@
 const $ = (id) => document.getElementById(id);
 const paths = {
+  menu: "M3 6h18M3 12h18M3 18h18",
+  compare: "M3 7h17l-4-4m5 14H4l4 4",
+  turn: "M12 21V3m-4 4 4-4 4 4M12 18c0-6 2-7 9-7l-3-3m3 3-3 3M12 18c0-6-2-7-9-7l3-3m-3 3 3 3",
+  external: "M5 19 19 5H7m12 0v12",
   home: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   table: "M3 4h18v16H3zM3 10h18M3 15h18M9 10v10",
   sliders: "M3 7h5m4 0h9M3 17h10m4 0h4M8 4h4v6H8zM13 14h4v6h-4z",
@@ -246,6 +250,7 @@ async function load(item, target = "overview") {
     // The count starts at noon. Start the overview on the first full calendar day.
     if (data.survey && item.name === "jashoda.csv") day = "2024-09-22";
     page = target;
+    resetWorkspace();
     render();
   } catch (e) {
     if (id === request)
@@ -258,6 +263,7 @@ async function load(item, target = "overview") {
 }
 function go(next) {
   if (!dataset) return;
+  toggleDrawer(false);
   page = next;
   if (next !== "data") inspectionHour = "";
   query = "";
@@ -273,20 +279,23 @@ function filter(id, ico, options, value, all, format = (x) => x) {
   return `<label>${icon(ico, 16)}<select id="${id}" aria-label="${id}">${all ? `<option value="">${all}</option>` : ""}${options.map((x) => `<option value="${esc(x)}" ${value === x ? "selected" : ""}>${esc(format(x))}</option>`).join("")}</select></label>`;
 }
 function render() {
+  window.onresize = null;
+  flowObserver.disconnect();
   document
     .querySelectorAll("nav button")
     .forEach((b) => b.classList.toggle("active", b.dataset.page === page));
   $("files").innerHTML = files
     .map(
       (f, i) =>
-        `<button class="${current === f ? "chosen" : ""}" data-file="${i}">${icon("file", 16)}<span><span>${esc(f.name)}</span>${f.sample ? `<small>${examples[f.name]}</small>` : ""}</span></button>`,
+        `${f.sample && f.name === "sample.csv" ? '<div class="label demo-label">Examples</div>' : ""}<button class="${current === f ? "chosen" : ""}" data-file="${i}">${icon("file", 16)}<span><span>${esc(f.name)}</span>${f.sample ? `<small>${examples[f.name]}</small>` : ""}</span></button>`,
     )
     .join("");
   $("files")
     .querySelectorAll("button")
     .forEach((b) => (b.onclick = () => load(files[b.dataset.file])));
   $("title").textContent = {
-    overview: "Traffic overview",
+    overview: dataset.survey?.title || "Traffic overview",
+    compare: "Compare days",
     roads: "Road view",
     forecast: "Traffic forecast",
     congestion: "Congestion",
@@ -295,14 +304,8 @@ function render() {
   }[page];
   const d = dataset;
   const source = d.survey;
-  $("source").hidden = !source;
-  $("source").innerHTML = source
-    ? `<div><strong>${source.title}</strong> · <a href="${source.url}" target="_blank" rel="noreferrer">Source</a> · <a href="/${current.name}" download>Download CSV</a>
-    <div class="sub">${source.detail}</div></div>${page === "overview" ? `<button id="surveyAction">${source.label}</button>` : ""}`
-    : "";
-  if ($("surveyAction")) $("surveyAction").onclick = () => go(source.action);
   const dates = unique(d.rows.map((r) => r.date));
-  const history = page === "forecast";
+  const history = page === "forecast" || page === "compare";
   const daily = d.rows.filter((r) => history || !day || r.date === day);
   const hours =
     !history && d.rate && d.timed ? unique(daily.map((r) => hh(r.hour))) : [];
@@ -326,13 +329,7 @@ function render() {
       : [];
   if (!inspectionHours.includes(inspectionHour)) inspectionHour = "";
   rows = bySide.filter((r) => !inspectionHour || hh(r.hour) === inspectionHour);
-  $("meta").innerHTML =
-    icon("file", 15) +
-    esc(current.name) +
-    (current.sample
-      ? `<span class="badge">${source ? "Historical survey" : current.name === "nehrunagar.csv" ? "Unverified example" : "Synthetic sample"}</span>`
-      : "") +
-    ` · ${fmt(rows.length)} rows`;
+  workspaceHeader(source);
   $("filters").innerHTML =
     filter(
       "Date",
@@ -360,6 +357,7 @@ function render() {
       (s) => names[s] || s,
     ) +
     '<span class="pill">CSV validated</span>';
+  $("filters").hidden = page === "overview" && isAtlas();
   if ($("Date"))
     $("Date").onchange = (e) => {
       day = e.target.value;
@@ -446,6 +444,7 @@ function render() {
   $("notice").textContent = warnings.join("\n");
   if (page === "overview") overview();
   if (page === "roads") roadView();
+  if (page === "compare") compareView();
   if (page === "forecast") forecastView();
   if (page === "congestion") congestionView();
   if (page === "data") explorer();
@@ -488,6 +487,7 @@ function insight(ico, title, desc) {
   return `<div class="insight"><i>${icon(ico)}</i><div><h3>${esc(title)}</h3><p>${esc(desc)}</p></div></div>`;
 }
 function overview() {
+  if (hasJunctionFlows()) return junctionOverview();
   const d = dataset;
   const oneSite =
     d.hasSide &&
@@ -675,16 +675,69 @@ function chart(series, bar, timed) {
     );
   el.onpointerleave();
 }
-const matching = () =>
-  rows.filter((r) =>
-    [locationName(r), r.date, r.s, ...Object.keys(r.mix)]
-      .join(" ")
-      .toLowerCase()
-      .includes(query.toLowerCase()),
-  );
+function readingTime(r) {
+  if (r.hour == null) return "";
+  const time =
+    r.seconds == null
+      ? hh(r.hour)
+      : [r.hour, Math.floor(r.seconds / 60), r.seconds % 60]
+          .map((x) => String(x).padStart(2, "0"))
+          .join(":");
+  return [r.date, time].filter(Boolean).join(" ");
+}
+function recordColumns() {
+  const first = rows[0];
+  const columns = [["Line", (r) => r.row]];
+  if (dataset.timed) columns.push(["Date / time", readingTime]);
+  if (first.interval != null) columns.push(["Minutes", (r) => r.interval]);
+  columns.push(["Approach", locationName], [unit(), (r) => r.n]);
+  if (dataset.layouts[first.link].lanes != null)
+    columns.push(["Lanes", (r) => dataset.layouts[r.link].lanes]);
+  if (first.turns)
+    movements.forEach((label, i) => columns.push([label, (r) => r.turns[i]]));
+  if (first.speed != null) columns.push(["Speed (km/h)", (r) => r.speed]);
+  if (first.free != null) columns.push(["Free flow (km/h)", (r) => r.free]);
+  if (first.capacity != null)
+    columns.push([
+      "Capacity (" + (dataset.pcu ? "PCU/h" : "veh/h") + ")",
+      (r) => r.capacity,
+    ]);
+  if (rows.some((r) => Object.keys(r.mix).length))
+    columns.push([
+      "Classes",
+      (r) =>
+        Object.entries(r.mix)
+          .map(([k, v]) => k + " " + fmt(v))
+          .join(" · "),
+    ]);
+  return columns;
+}
+function matching(columns = recordColumns()) {
+  const needle = query.trim().toLowerCase();
+  const found = needle
+    ? rows.filter((r) =>
+        [locationName(r), readingTime(r), r.s, ...Object.keys(r.mix)]
+          .join(" ")
+          .toLowerCase()
+          .includes(needle),
+      )
+    : rows;
+  const sort = columns.find(([label]) => label === sortKey);
+  if (!sort) return found;
+  const key = sort[1],
+    order = descending ? -1 : 1;
+  const collator = new Intl.Collator("en", { numeric: true });
+  return found
+    .map((r) => [r, key(r)])
+    .sort(
+      ([, a], [, b]) =>
+        order * (typeof a === "number" ? a - b : collator.compare(a, b)),
+    )
+    .map(([r]) => r);
+}
 function explorer() {
   $("view").innerHTML =
-    `<section class="card"><div class="row"><h2>Source rows</h2><input type="search" placeholder="Search location, date, type" aria-label="Search rows" id="search"></div><div id="records"></div></section>`;
+    `<section class="card explorer"><div class="row"><h2>Source rows</h2><input type="search" placeholder="Search location, time or class" aria-label="Search rows" id="search"></div><div id="records"></div></section>`;
   $("search").value = query;
   $("search").oninput = (e) => {
     offset = 0;
@@ -694,21 +747,41 @@ function explorer() {
   records();
 }
 function records() {
-  const found = matching();
+  const columns = recordColumns();
+  const found = matching(columns);
   const body = found
     .slice(offset, offset + 15)
     .map(
       (r) =>
-        `<tr><td>${r.row}</td><td>${esc(r.date)} ${r.hour === null ? "—" : hh(r.hour)}</td><td>${esc(locationName(r))}</td><td>${
-          Object.entries(r.mix)
-            .map(([k, v]) => esc(k) + " " + fmt(v))
-            .join(" · ") || "—"
-        }</td><td>${fmt(r.n)}</td></tr>`,
+        `<tr>${columns
+          .map(([, get]) => {
+            const value = get(r);
+            return `<td>${typeof value === "number" ? fmt(value) : esc(value || "—")}</td>`;
+          })
+          .join("")}</tr>`,
     )
     .join("");
+  const head = columns
+    .map(([label], i) => {
+      const active = label === sortKey;
+      return `<th aria-sort="${active ? (descending ? "descending" : "ascending") : "none"}"><button data-sort="${i}">${esc(label)} ${active ? (descending ? "↓" : "↑") : "↕"}</button></th>`;
+    })
+    .join("");
   $("records").innerHTML =
-    `<div class="table"><table><thead><tr><th>Line</th><th>Date / hour</th><th>Approach</th><th>Classes</th><th>${unit()}</th></tr></thead><tbody>${body}</tbody></table></div>
- <div class="row pages"><small>${found.length ? offset + 1 : 0}–${Math.min(offset + 15, found.length)} of ${fmt(found.length)}</small><div class="actions"><button id="prev" ${!offset ? "disabled" : ""}>Previous</button><button id="next" ${offset + 15 >= found.length ? "disabled" : ""}>Next</button></div></div>`;
+    `<div class="table"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
+    ${found.length ? "" : '<p class="no-results">No rows match this search. Try another location, time or vehicle class.</p>'}
+    <div class="row pages"><small>${found.length ? offset + 1 : 0}–${Math.min(offset + 15, found.length)} of ${fmt(found.length)}</small><div class="actions"><button id="prev" ${!offset ? "disabled" : ""}>Previous</button><button id="next" ${offset + 15 >= found.length ? "disabled" : ""}>Next</button></div></div>`;
+  document.querySelectorAll("[data-sort]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const key = columns[b.dataset.sort][0];
+        descending = sortKey === key && !descending;
+        sortKey = key;
+        offset = 0;
+        records();
+        document.querySelector(`[data-sort="${b.dataset.sort}"]`).focus();
+      }),
+  );
   $("prev").onclick = () => {
     offset -= 15;
     records();
@@ -718,6 +791,7 @@ function records() {
     records();
   };
 }
+
 const resultFields = [
   "Controller",
   "Trips",
@@ -861,7 +935,7 @@ function download(name, records) {
       row
         .map((x) => {
           let s = String(x ?? "");
-          if (/^[=+@\-\t\r]/.test(s)) s = "'" + s;
+          if (typeof x !== "number" && /^[=+@\-\t\r]/.test(s)) s = "'" + s;
           return '"' + s.replaceAll('"', '""') + '"';
         })
         .join(","),
@@ -1000,4 +1074,3 @@ $("export").onclick = () => {
       dialog.close();
     };
 };
-load(files[0]);

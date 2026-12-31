@@ -6,51 +6,80 @@
     <title>Flux · Traffic analytics</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
+    <link
+      rel="preload"
+      href="/InterVariable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/workspace.css" />
     <script defer src="/app.js"></script>
     <script defer src="/roads.js"></script>
     <script defer src="/analysis.js"></script>
     <script defer src="/junction.js"></script>
     <script defer src="/street.js"></script>
     <script defer src="/match.js"></script>
+    <script defer src="/workspace.js"></script>
   </head>
   <body>
-    <aside>
-      <a class="brand" href="/" aria-label="Flux home"
-        ><svg width="38" height="38" viewBox="0 0 38 38" fill="none">
-          <path d="M2 32 16 6h8L10 32z" fill="#5481ff" />
-          <path d="M14 32 28 6h8L22 32z" fill="#91baff" />
-          <path d="M22 17h11l-4 7H18z" fill="#eff6ff" /></svg
-        >Flux</a
-      >
-      <div class="label">Workspace</div>
-      <nav>
-        <button data-page="overview" class="active">
-          <i data-icon="home"></i>Overview
-        </button>
-        <button data-page="roads"><i data-icon="road"></i>Road view</button>
-        <button data-page="forecast"><i data-icon="trend"></i>Forecast</button>
-        <button data-page="congestion">
-          <i data-icon="car"></i>Congestion
-        </button>
-        <button data-page="data"><i data-icon="table"></i>Data explorer</button>
-        <button data-page="sim"><i data-icon="sliders"></i>Simulation</button>
-      </nav>
-      <div class="divider"></div>
-      <div class="label">
-        Datasets
-        <button title="Import CSV" aria-label="Import CSV" data-import>
-          <i data-icon="plus"></i>
+    <aside id="sidebar">
+      <div class="brand-row">
+        <a class="brand" href="/" aria-label="Flux home"
+          ><svg width="38" height="38" viewBox="0 0 38 38" fill="none">
+            <path d="M2 32 16 6h8L10 32z" fill="#1bc8a0" />
+            <path d="M14 32 28 6h8L22 32z" fill="#68f3cf" />
+            <path d="M22 17h11l-4 7H18z" fill="#eff6ff" /></svg
+          >Flux</a
+        >
+        <button
+          id="menu"
+          aria-label="Open navigation"
+          aria-expanded="false"
+          aria-controls="drawer"
+        >
+          <i data-icon="menu"></i>
         </button>
       </div>
-      <div id="files"></div>
-      <div class="bottom">
-        <button id="guide"><i data-icon="help"></i>CSV guide</button>
-        <div class="status"><b></b> Local processing</div>
+      <div id="drawer">
+        <div class="label">Workspace</div>
+        <nav>
+          <button data-page="overview" class="active">
+            <i data-icon="home"></i>Overview
+          </button>
+          <button data-page="roads"><i data-icon="road"></i>Road view</button>
+          <button data-page="compare">
+            <i data-icon="compare"></i>Compare days
+          </button>
+          <button data-page="forecast">
+            <i data-icon="trend"></i>Forecast
+          </button>
+          <button data-page="congestion">
+            <i data-icon="car"></i>Congestion
+          </button>
+          <button data-page="data">
+            <i data-icon="table"></i>Data explorer
+          </button>
+          <button data-page="sim"><i data-icon="sliders"></i>Simulation</button>
+        </nav>
+        <div class="divider"></div>
+        <div class="label">
+          Datasets
+          <button title="Import CSV" aria-label="Import CSV" data-import>
+            <i data-icon="plus"></i>
+          </button>
+        </div>
+        <div id="files"></div>
+        <div class="bottom">
+          <button id="guide"><i data-icon="help"></i>CSV guide</button>
+          <div class="status"><b></b> Local processing</div>
+        </div>
       </div>
     </aside>
     <main>
       <header>
         <div>
+          <div id="context"></div>
           <h1 id="title">Traffic overview</h1>
           <div id="meta"></div>
         </div>
@@ -62,7 +91,6 @@
         </div>
       </header>
       <div id="filters"></div>
-      <div id="source" hidden></div>
       <div id="notice" role="status"></div>
       <div id="view" aria-live="polite">Loading sample…</div>
     </main>
