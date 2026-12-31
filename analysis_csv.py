@@ -1,12 +1,22 @@
 """Parse traffic observations without mixing interval counts and hourly rates."""
 import csv
+import math
 import re
 from datetime import datetime
 from io import StringIO
 
 ALIASES = {
-    'j': 'junction junctionid intersection intersectionid location site road sensorid station',
-    's': 'side direction approach arm',
+    'j': 'junction junctionid intersection intersectionid location site sensorid station',
+    'road': 'road roadname street streetname route highway segment link corridor',
+    'segment': 'segmentid linkid roadid',
+    'lanes': 'lanes lanecount numberoflanes',
+    'bearing': 'bearing bearingdeg azimuth',
+    'geometry': 'geometry wkt linestring',
+    'x1': 'fromlon startlon startlng fromlng startlongitude',
+    'y1': 'fromlat startlat startlatitude',
+    'x2': 'tolon endlon endlng tolng endlongitude',
+    'y2': 'tolat endlat endlatitude',
+    's': 'side direction approach arm traveldirection',
     'date': 'date day observationdate',
     'time': 'datetime timestamp time hour starttime intervalstart',
     'rate': 'vehiclesperhour vehicleshr vehicleshour vehperhour vehhr vehh vph hourlyrate pcuhr pcuperhour',
@@ -33,6 +43,37 @@ def number(value, low=0, high=100000000):
     if not low <= n <= high:
         raise ValueError(f'Expected a number between {low} and {high}')
     return n
+
+
+def decimal(value, low, high):
+    try:
+        n = float(value)
+    except ValueError:
+        n = math.nan
+    if not math.isfinite(n) or not low <= n <= high:
+        raise ValueError(f'Expected a coordinate or angle between {low} and {high}')
+    return n
+
+
+def geometry(get, columns):
+    endpoints = ['x1', 'y1', 'x2', 'y2']
+    if 'geometry' in columns:
+        match = re.fullmatch(r'LINESTRING\s*\(([^()]+)\)', get('geometry'), re.I)
+        if not match:
+            raise ValueError('Use LINESTRING (longitude latitude, longitude latitude, …)')
+        pairs = [p.split() for p in match[1].split(',')]
+    elif any(k in columns for k in endpoints):
+        if not all(k in columns for k in endpoints):
+            raise ValueError('Include start_lat, start_lon, end_lat and end_lon together')
+        pairs = [[get('x1'), get('y1')], [get('x2'), get('y2')]]
+    else:
+        return None
+    if not 2 <= len(pairs) <= 500 or any(len(p) != 2 for p in pairs):
+        raise ValueError('Use 2–500 longitude/latitude pairs per segment')
+    points = [(decimal(x, -180, 180), decimal(y, -90, 90)) for x, y in pairs]
+    if len(set(points)) < 2:
+        raise ValueError('Road geometry must contain distinct points')
+    return points
 
 
 def clock(value, day):
@@ -76,7 +117,9 @@ def parse(data):
                    and x.strip().lower() != 'single'), '')
     delimiter = max(',;\t', key=sample.count)
     config, seen = CONFIG.copy(), set()
-    rows, errors, columns = [], [], {}
+    rows, errors, columns, segments = [], [], {}, {}
+    layouts, observed = [], set()
+    repeats = 0
     pcu = any('pcu/hour' in x.lower() for x in lines if x.lstrip().startswith('#'))
     width = 0
     try:
@@ -112,6 +155,8 @@ def parse(data):
                                         raise ValueError(f'Duplicate field for {name[:32]}')
                                     columns[field] = i
                                     pcu |= key(name) in ('pcuhr', 'pcuperhour')
+                        if 'geometry' in columns and columns.keys() & {'x1','x2','y1','y2'}:
+                            raise ValueError('Use either a LINESTRING or endpoint columns')
                         if not columns.keys() & {'rate','n','kind','Car','Bike','Bus','Truck','Other'}:
                             raise ValueError('Add a count, vehicles_per_hour, vehicle_type or vehicle class column')
                         if 'rate' in columns and 'n' in columns:
@@ -123,12 +168,23 @@ def parse(data):
                     if name not in columns:
                         return default
                     value = fields[columns[name]]
-                    if not value or len(value) > 96:
+                    if not value or len(value) > (32000 if name == 'geometry' else 96):
                         raise ValueError(f'Missing or long value in column {columns[name]+1}')
                     return value
                 j = get('j', '1')
                 s = get('s').upper()
                 s = next((k for k,v in SIDES.items() if s in (k, v.upper())), s)
+                road, segment = get('road'), get('segment')
+                segment_key = (j, road, segment, s)
+                layout = dict(points=geometry(get, columns),
+                              lanes=number(get('lanes'), 1, 64) if 'lanes' in columns else None,
+                              bearing=decimal(get('bearing'), 0, 360) if 'bearing' in columns else None)
+                if segment_key not in segments:
+                    segments[segment_key] = len(layouts)
+                    layouts.append(layout)
+                segment_index = segments[segment_key]
+                if layouts[segment_index] != layout:
+                    raise ValueError('Conflicting geometry, bearing or lane count. Give each road section a unique segment_id')
                 day, hour = clock(get('time'), get('date'))
                 mix = {k: number(get(k)) for k in ('Car','Bike','Bus','Truck','Other') if k in columns}
                 metric = 'rate' if 'rate' in columns else 'n'
@@ -140,7 +196,12 @@ def parse(data):
                     mix = {kind: n}
                 if mix and n != sum(mix.values()):
                     raise ValueError(f'Total {n} differs from class sum {sum(mix.values())}')
-                rows.append(dict(j=j, s=s, date=day, hour=hour, n=n, mix=mix, row=line))
+                if 'rate' not in columns and ('kind' not in columns or 'n' in columns):
+                    signature = tuple(fields)
+                    repeats += signature in observed
+                    observed.add(signature)
+                rows.append(dict(j=j, s=s, date=day, hour=hour, n=n, mix=mix, row=line,
+                                 road=road, segment=segment, link=segment_index))
             except ValueError as exc:
                 errors.append(f'Line {line} · {exc}')
                 if len(errors) >= 5:
@@ -153,10 +214,12 @@ def parse(data):
         raise ValueError('\n'.join(errors))
     if not rows:
         raise ValueError('No observations found. Include at least one data row.')
+    if any(r['date'] for r in rows) and not all(r['date'] for r in rows):
+        raise ValueError('Use dates consistently. Some timestamps have no date.')
     rate = 'rate' in columns
     if rate:
-        keys = {(r['date'], r['hour'], r['j'], r['s'], tuple(r['mix']) if 'kind' in columns else '') for r in rows}
+        keys = {(r['date'], r['hour'], r['link'], tuple(r['mix']) if 'kind' in columns else '') for r in rows}
         if len(keys) < len(rows):
             raise ValueError('Duplicate hourly rate for one approach. Use one rate per approach, class and hour.')
-    return dict(rows=rows, rate=rate, config=config, pcu=pcu, timed='time' in columns,
+    return dict(rows=rows, layouts=layouts, repeats=repeats, rate=rate, config=config, pcu=pcu, timed='time' in columns,
                 hasJ='j' in columns, hasSide='s' in columns)

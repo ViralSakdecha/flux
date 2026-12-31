@@ -41,7 +41,7 @@ const palette = [
   "#5ab5ef",
 ];
 const names = { N: "North", E: "East", S: "South", W: "West" };
-const samples = ["sample.csv", "counts.csv", "nehrunagar.csv"];
+const samples = ["sample.csv", "roads.csv", "counts.csv", "nehrunagar.csv"];
 const files = samples.map((name) => ({ name, sample: true }));
 const dialog = document.querySelector("dialog");
 let current,
@@ -50,6 +50,10 @@ let current,
   day = "",
   rateHour = "",
   junction = "",
+  road = "",
+  segment = "",
+  inspectionHour = "",
+  mapHour = "",
   side = "",
   rows = [],
   offset = 0,
@@ -71,6 +75,8 @@ function totals(items, fn) {
 const locationName = (r) =>
   [
     dataset.hasJ ? (/^\d+$/.test(r.j) ? "Junction " + r.j : r.j) : "",
+    r.road,
+    r.segment,
     names[r.s] || r.s,
   ]
     .filter(Boolean)
@@ -99,7 +105,8 @@ $("guide").onclick = () =>
 <h3>Counts by hour or interval</h3><p><code>timestamp,junction,side,cars,bikes,buses,trucks<br>2026-05-18 08:00,1,N,120,55,6,9</code></p>
 <p>Use <code>count</code> instead of class columns for totals. With just <code>vehicle_type</code>, each row counts as one vehicle. Counts are summed within each clock hour. Include zero-count rows to mark quiet hours.</p>
 <h3>Hourly demand</h3><p><code>junction,side,vehicles_per_hour<br>1,N,450</code></p><p>Headerless three-column files use this format. Use N, E, S or W for simulation. Only use rates from the same observation period together.</p>
-<a class="button" href="/sample.csv" download>Count sample</a><a class="button" href="/counts.csv" download>Rate sample</a>`,
+<h3>Roads</h3><p>Add road, segment_id, direction and lanes. For curves use a quoted WKT LINESTRING in longitude latitude order. For straight sections use start_lat, start_lon, end_lat and end_lon. Without coordinates use bearing in degrees clockwise from north.</p>
+<a class="button" href="/sample.csv" download>Counts</a><a class="button" href="/counts.csv" download>Rates</a><a class="button" href="/roads.csv" download>Roads</a>`,
   );
 function importFile() {
   modal(
@@ -165,7 +172,8 @@ async function load(item) {
     if (!files.includes(item)) files.unshift(item);
     current = item;
     dataset = data;
-    day = rateHour = junction = side = query = "";
+    day = rateHour = junction = road = segment = side = query = "";
+    inspectionHour = "";
     offset = 0;
     if (data.rate || data.rows.some((r) => r.date))
       day = unique(data.rows.map((r) => r.date))[0];
@@ -181,7 +189,9 @@ async function load(item) {
   }
 }
 function go(next) {
+  if (!dataset) return;
   page = next;
+  if (next !== "data") inspectionHour = "";
   query = "";
   offset = 0;
   render();
@@ -209,6 +219,7 @@ function render() {
     .forEach((b) => (b.onclick = () => load(files[b.dataset.file])));
   $("title").textContent = {
     overview: "Traffic overview",
+    roads: "Road view",
     data: "Data explorer",
     sim: "Signal simulation",
   }[page];
@@ -221,9 +232,21 @@ function render() {
   const sites = unique(byDay.map((r) => r.j));
   if (!sites.includes(junction)) junction = "";
   const bySite = byDay.filter((r) => !junction || r.j === junction);
-  const arms = unique(bySite.map((r) => r.s));
+  const roads = unique(bySite.map((r) => r.road));
+  if (!roads.includes(road)) road = "";
+  const byRoad = bySite.filter((r) => !road || r.road === road);
+  const segments = unique(byRoad.map((r) => r.segment));
+  if (!segments.includes(segment)) segment = "";
+  const bySegment = byRoad.filter((r) => !segment || r.segment === segment);
+  const arms = unique(bySegment.map((r) => r.s));
   if (!arms.includes(side)) side = "";
-  rows = bySite.filter((r) => !side || side === r.s);
+  const bySide = bySegment.filter((r) => !side || side === r.s);
+  const inspectionHours =
+    page === "data" && d.timed && !d.rate
+      ? unique(bySide.map((r) => hh(r.hour)))
+      : [];
+  if (!inspectionHours.includes(inspectionHour)) inspectionHour = "";
+  rows = bySide.filter((r) => !inspectionHour || hh(r.hour) === inspectionHour);
   $("meta").innerHTML =
     icon("file", 15) +
     esc(current.name) +
@@ -244,6 +267,9 @@ function render() {
           /^\d+$/.test(v) ? "Junction " + v : v,
         )
       : "") +
+    filter("Road", "road", roads, road, "All roads") +
+    filter("Segment", "road", segments, segment, "All segments") +
+    filter("Reading", "clock", inspectionHours, inspectionHour, "All hours") +
     filter(
       "Approach",
       "road",
@@ -271,16 +297,64 @@ function render() {
       offset = 0;
       render();
     };
+  if ($("Road"))
+    $("Road").onchange = (e) => {
+      road = e.target.value;
+      segment = "";
+      offset = 0;
+      render();
+    };
+  if ($("Segment"))
+    $("Segment").onchange = (e) => {
+      segment = e.target.value;
+      offset = 0;
+      render();
+    };
+  if ($("Reading"))
+    $("Reading").onchange = (e) => {
+      inspectionHour = e.target.value;
+      offset = 0;
+      render();
+    };
   if ($("Approach"))
     $("Approach").onchange = (e) => {
       side = e.target.value;
       offset = 0;
       render();
     };
-  $("notice").textContent = d.pcu
-    ? "Unverified PCU inputs. The simulator approximates one passenger car unit as one vehicle. Green times are placeholders."
-    : "";
+  const warnings = [];
+  if (d.pcu)
+    warnings.push(
+      "PCU inputs. The simulator approximates one passenger car unit as one vehicle. Verify the source and timing assumptions.",
+    );
+  if (d.repeats)
+    warnings.push(
+      `Repeated count rows in file · ${fmt(d.repeats)}. They are included in the totals. Check the source for duplicates.`,
+    );
+  if (d.timed && !d.rate && (day || !rows[0].date)) {
+    const hours = new Set(rows.map((r) => r.hour));
+    const missing = Math.max(...hours) - Math.min(...hours) + 1 - hours.size;
+    const coverage = new Set(rows.map((r) => r.link + ":" + r.hour));
+    const links = new Set(rows.map((r) => r.link));
+    if (missing)
+      warnings.push(
+        `Missing hours between the first and last reading · ${missing}. Averages exclude missing hours.`,
+      );
+    if (coverage.size < links.size * hours.size)
+      warnings.push(
+        "Some sections have no readings for one or more reported hours. Compare totals with care.",
+      );
+  }
+  if (
+    (rows[0].road || rows[0].segment) &&
+    new Set(rows.map((r) => r.link)).size > 1
+  )
+    warnings.push(
+      "Counts measure passages. A vehicle can appear on several sections.",
+    );
+  $("notice").textContent = warnings.join("\n");
   if (page === "overview") overview();
+  if (page === "roads") roadView();
   if (page === "data") explorer();
   if (page === "sim") simulation();
 }
@@ -354,7 +428,11 @@ function overview() {
   const chartRows = series.slice(0, 60);
   const cards = [
     metric(
-      d.rate ? "Total demand" : "Total vehicles",
+      d.rate
+        ? "Total demand"
+        : rows[0].road || rows[0].segment
+          ? "Recorded volume"
+          : "Total vehicles",
       fmt(sum),
       d.rate ? unit() : "Across selection",
       "car",
@@ -405,7 +483,8 @@ function overview() {
  <section class="card"><h2>Key insights</h2>
  ${sum ? insight("clock", "Busiest " + period, peak[0] + " accounted for " + pct(peak[1], sum) + " of the selected volume.") + insight("pin", "Highest demand", sites[0][0] + " led with " + fmt(sites[0][1]) + " " + unit() + ".") : insight("car", "Zero volume", "No traffic reported in this selection.")}
  ${insight("table", "Coverage", timed && !byDate ? series.length + " reported hours. Missing hours are excluded." : "Based on " + fmt(rows.length) + " rows in the current selection.")}
- <button id="compare" class="text-btn">Compare signals ${icon("arrow", 15)}</button></section></div>`;
+ <div class="row"><button id="map" class="text-btn">Road view ${icon("arrow", 15)}</button><button id="compare" class="text-btn">Compare signals ${icon("arrow", 15)}</button></div></section></div>`;
+  $("map").onclick = () => go("roads");
   $("details").onclick = () => go("data");
   $("compare").onclick = () => go("sim");
   $("chartType").value = timed || byDate ? chartType : "bar";
@@ -556,6 +635,22 @@ function simulation() {
       '<section class="card">Select a single date above to compare signals.</section>';
     return;
   }
+  if (
+    rows.some(
+      (r) =>
+        r.road ||
+        r.segment ||
+        d.layouts[r.link].points ||
+        d.layouts[r.link].bearing !== null ||
+        d.layouts[r.link].lanes !== null ||
+        !Object.hasOwn(names, r.s),
+    )
+  ) {
+    $("view").innerHTML =
+      '<section class="card"><h2>Custom network</h2><p class="sub">The signal model supports one cardinal junction or the fixed 2 × 2 grid. Custom roads, directions and lane layouts need a calibrated model. Use Road view to compare their reported flows.</p><button class="text-btn" id="openRoads">Open road view</button></section>';
+    $("openRoads").onclick = () => go("roads");
+    return;
+  }
   const peak = totals(rows, (r) => r.hour)[0][0];
   const single = d.config.single || unique(rows.map((r) => r.j)).length === 1;
   $("view").innerHTML =
@@ -666,10 +761,17 @@ function download(name, records) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 $("export").onclick = () => {
+  if (!dataset) return;
+  const data =
+    page === "data"
+      ? matching()
+      : page === "roads" && mapHour !== ""
+        ? rows.filter((r) => r.hour === mapHour)
+        : rows;
   modal(
     "Export results",
-    `<p>Export the selected observations or print the current view as a PDF.</p>
- <div class="actions"><button id="csv" class="primary">Export CSV</button><button id="print">Print / PDF</button></div>
+    `<p>Export ${fmt(data.length)} source rows${page === "roads" && mapHour !== "" ? " for " + hh(mapHour) : ""} across the filtered sections, or print the current view as a PDF.</p>
+ <div class="actions"><button id="csv" class="primary" ${data.length ? "" : "disabled"}>Export CSV</button><button id="print">Print / PDF</button></div>
  ${page === "sim" && scenario ? '<p><button id="outcomes">Export comparison</button></p>' : ""}`,
   );
   $("print").onclick = () => {
@@ -677,7 +779,6 @@ $("export").onclick = () => {
     window.print();
   };
   $("csv").onclick = () => {
-    const data = page === "data" ? matching() : rows;
     const records = [
       [
         "junction",
@@ -687,10 +788,16 @@ $("export").onclick = () => {
         dataset.pcu ? "pcu_hr" : dataset.rate ? "vehicles_per_hour" : "count",
         "vehicle_type",
         "source_line",
+        "road",
+        "segment_id",
+        "lanes",
+        "bearing",
+        "geometry",
       ],
     ];
     for (const r of data) {
       const entries = Object.entries(r.mix);
+      const layout = dataset.layouts[r.link];
       for (const [kind, n] of entries.length
         ? entries
         : [["Unclassified", r.n]])
@@ -702,6 +809,15 @@ $("export").onclick = () => {
           n,
           kind,
           r.row,
+          r.road,
+          r.segment,
+          layout.lanes,
+          layout.bearing,
+          layout.points
+            ? "LINESTRING (" +
+              layout.points.map((p) => p.join(" ")).join(", ") +
+              ")"
+            : "",
         ]);
     }
     const keep = records[0].map(
@@ -711,6 +827,11 @@ $("export").onclick = () => {
           !dataset.hasSide ? 1 : -1,
           !rows[0].date ? 2 : -1,
           !dataset.timed ? 3 : -1,
+          !rows[0].road ? 7 : -1,
+          !rows[0].segment ? 8 : -1,
+          dataset.layouts[0].lanes === null ? 9 : -1,
+          dataset.layouts[0].bearing === null ? 10 : -1,
+          !dataset.layouts[0].points ? 11 : -1,
         ].includes(i),
     );
     download(

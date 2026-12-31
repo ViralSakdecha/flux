@@ -56,6 +56,58 @@ class CSVTests(unittest.TestCase):
         self.assertEqual(parse(b'count\n0')['rows'][0]['n'], 0)
 
 
+class RoadTests(unittest.TestCase):
+    def test_road_sample(self):
+        data = parse((BASE / 'dashboard/roads.csv').read_bytes())
+        self.assertEqual(len(data['layouts']), 7)
+        self.assertEqual(len(data['rows']), 14)
+        self.assertEqual(data['repeats'], 0)
+        market = [r for r in data['rows'] if r['segment'] == 'M2']
+        self.assertEqual([(r['hour'], r['n']) for r in market], [(8, 785), (17, 802)])
+        self.assertEqual(market[0]['link'], market[1]['link'])
+        self.assertEqual(data['layouts'][market[0]['link']]['lanes'], 3)
+
+    def test_endpoints_match_wkt(self):
+        straight = parse(b'road,start_lat,start_lon,end_lat,end_lon,count\nA,12,-45,-33,120,1')
+        shape = parse(b'road,geometry,count\nA,"LINESTRING (-45 12,120 -33)",1')
+        self.assertEqual(straight['layouts'], shape['layouts'])
+        self.assertEqual(straight['layouts'][0]['points'], [(-45, 12), (120, -33)])
+
+    def test_distinct_road_rates(self):
+        data = parse(b'junction,road,segment_id,direction,bearing,vph\n'
+                     b'A,Main,M1,NW,315,210\nA,Main,M10,NW,315,140\nA,Park,P1,NW,315,0')
+        self.assertEqual(len(data['layouts']), 3)
+        self.assertEqual(data['rows'][2]['n'], 0)
+        self.assertEqual(data['layouts'][1]['bearing'], 315)
+        with self.assertRaisesRegex(ValueError, 'Duplicate hourly rate'):
+            parse(b'road,direction,vph\nMain,E,11\nMain,East,13')
+
+    def test_duplicate_counts_are_retained_and_flagged(self):
+        data = parse(b'road,hour,count\nMain,8,7\nMain,8,7\nMain,9,7')
+        self.assertEqual(data['repeats'], 1)
+        self.assertEqual(sum(r['n'] for r in data['rows']), 21)
+        self.assertEqual(parse(b'road,vehicle_type\nMain,car\nMain,car')['repeats'], 0)
+
+    def test_invalid_geometry_and_metadata(self):
+        for raw in [
+            b'road,count,lanes\nMain,1,0',
+            b'road,count,bearing\nMain,1,NaN',
+            b'road,count,bearing\nMain,1,361',
+            b'road,count,lanes\nMain,1,2\nMain,2,3',
+            b'road,count,start_lat\nMain,1,40',
+            b'road,count,geometry\nMain,1,"LINESTRING (10 90,20 91)"',
+            b'road,count,geometry\nMain,1,"LINESTRING (10 90,180.1 0)"',
+            b'road,count,geometry\nMain,1,"LINESTRING (10 20,10 20)"',
+            b'road,count,geometry\nMain,1,"LINESTRING (10 20,Infinity 0)"',
+            b'road,count,geometry\nMain,1,"LINESTRING (10 20,10)"',
+            b'road,count,geometry\nMain,1,"POINT (10 20)"',
+            b'road,count,geometry,start_lon\nMain,1,"LINESTRING (1 2,3 4)",1',
+            b'road,count,timestamp\nMain,1,08:00\nMain,2,2026-05-18 08:00'
+        ]:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse(raw)
+
+
 @unittest.skipUnless(BINARY.exists(), 'build the simulator for integration tests')
 class BenchmarkTests(unittest.TestCase):
     def setUp(self):

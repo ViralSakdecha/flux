@@ -754,3 +754,125 @@ a {
     padding: 6px;
   }
 }
+.road-layout {
+  align-items: start;
+}
+#plan {
+  margin: 18px 0 12px;
+}
+#plan svg {
+  width: 100%;
+  display: block;
+  border-radius: 12px;
+}
+.road-link {
+  cursor: pointer;
+}
+.road-link:hover rect {
+  stroke: white;
+  stroke-width: 3;
+}
+.road-scale {
+  font-size: 12px;
+  color: #61718b;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+.road-scale div {
+  height: 7px;
+  flex: 1;
+  max-width: 160px;
+  border-radius: 5px;
+  background: linear-gradient(
+    90deg,
+    #68c7ff,
+    #42dec4,
+    #f6d16b,
+    #ff9955,
+    #fa6571
+  );
+}
+#extent {
+  margin-left: auto;
+}
+.time-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+}
+.time-control input {
+  flex: 1;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.time-control button {
+  padding: 3px 12px;
+  font-size: 18px;
+}
+.time-control strong {
+  min-width: 66px;
+  text-align: right;
+}
+#sectionList {
+  margin: 12px 0;
+  max-height: 340px;
+  overflow: auto;
+}
+#sectionList button {
+  border-color: transparent;
+  display: flex;
+  width: 100%;
+  padding: 10px 8px;
+  gap: 10px;
+  text-align: left;
+  font-size: 13px;
+}
+#sectionList button span:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+#sectionList b {
+  margin-left: auto;
+  font-weight: 600;
+}
+#sectionList .focused {
+  background: #edf3ff;
+  border-color: #dfe9ff;
+  color: #2754d4;
+}
+#sectionInfo {
+  border-top: 1px solid var(--border);
+  padding-top: 15px;
+  overflow-wrap: anywhere;
+}
+#sectionInfo .value {
+  font-size: 21px;
+  margin-top: 6px;
+}
+#sectionInfo .row {
+  font-size: 13px;
+  margin-top: 10px;
+}
+#sectionInfo button {
+  margin-top: 10px;
+}
+.road-layout .actions {
+  flex-wrap: wrap;
+}
+.road-layout select,
+.road-layout .actions button {
+  font-size: 13px;
+  padding: 7px 9px;
+}
+@media (max-width: 820px) {
+  nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  nav button {
+    width: 100%;
+  }
+  .road-layout .chart-head {
+    gap: 12px;
+  }
+}
