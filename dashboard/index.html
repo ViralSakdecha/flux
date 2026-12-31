@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Flux · Traffic analytics</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <a class="brand" href="/" aria-label="Flux home"
+        ><svg width="38" height="38" viewBox="0 0 38 38" fill="none">
+          <path d="M2 32 16 6h8L10 32z" fill="#5481ff" />
+          <path d="M14 32 28 6h8L22 32z" fill="#91baff" />
+          <path d="M22 17h11l-4 7H18z" fill="#eff6ff" /></svg
+        >Flux</a
+      >
+      <div class="label">Workspace</div>
+      <nav>
+        <button data-page="overview" class="active">
+          <i data-icon="home"></i>Overview
+        </button>
+        <button data-page="data"><i data-icon="table"></i>Data explorer</button>
+        <button data-page="sim"><i data-icon="sliders"></i>Simulation</button>
+      </nav>
+      <div class="divider"></div>
+      <div class="label">
+        Datasets
+        <button title="Import CSV" aria-label="Import CSV" data-import>
+          <i data-icon="plus"></i>
+        </button>
+      </div>
+      <div id="files"></div>
+      <div class="bottom">
+        <button id="guide"><i data-icon="help"></i>CSV guide</button>
+        <div class="status"><b></b> Local processing</div>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <h1 id="title">Traffic overview</h1>
+          <div id="meta"></div>
+        </div>
+        <div class="actions">
+          <button id="export"><i data-icon="down"></i>Export</button>
+          <button class="primary" data-import>
+            <i data-icon="upload"></i>Import CSV
+          </button>
+        </div>
+      </header>
+      <div id="filters"></div>
+      <div id="notice" role="status"></div>
+      <div id="view" aria-live="polite">Loading sample…</div>
+    </main>
+    <input type="file" id="file" accept=".csv,text/csv" hidden />
+    <dialog>
+      <div class="dialog-head">
+        <h2 id="dialogTitle"></h2>
+        <button id="close" aria-label="Close">×</button>
+      </div>
+      <div id="dialogBody"></div>
+    </dialog>
+    <div id="drop" hidden>Drop a traffic CSV to analyze it</div>
+  </body>
+</html>

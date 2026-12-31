@@ -1,0 +1,9 @@
+# EXAMPLE numbers, not measured. junction,side,vehicles_per_hour
+1,N,300
+1,W,450
+2,N,200
+2,E,400
+3,S,250
+3,W,350
+4,S,200
+4,E,300

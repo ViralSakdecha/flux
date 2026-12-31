@@ -1,0 +1,12 @@
+# Nehrunagar crossroad, Ahmedabad. Peak volumes (PCU/hour) as shown in the search excerpt of
+# "Smart Traffic Signal Control for Ahmedabad City" (ResearchGate publication 354118314).
+# Only the excerpt was readable: check these against the paper. PCU is used as vehicles here.
+single
+# Calibration. headway: assumed 2 s per vehicle per lane. fixed: PLACEHOLDER green seconds for
+# phases N+S ahead, N+S right, E+W ahead, E+W right. Replace with timings seen at the junction.
+headway,2
+fixed,30,15,30,15
+1,N,438
+1,W,754
+1,S,541
+1,E,477

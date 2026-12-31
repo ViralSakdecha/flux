@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>City signal control</title>
+<style>
+:root{color-scheme:light dark}body{font:15px system-ui,sans-serif;max-width:760px;margin:auto;padding:12px}
+#grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.j{display:grid;grid-template-areas:". n ." "w m e" ". s .";grid-template-columns:1fr 70px 1fr;gap:4px;border:1px solid #8886;padding:8px;cursor:pointer}
+.sel{border:2px solid #2774d9}.r{padding:4px;border-bottom:6px solid #c0392b;word-break:break-all;min-height:20px}
+.g{border-color:#219653}.y{border-color:#e0a100}button,select{padding:8px;margin:3px}
+</style>
+<h2>City signal control</h2><p id="stats"></p><div id="grid"></div>
+<p>Tap a junction, pick a side, then trigger a case.</p>
+<select id="side"><option value="0">North</option><option value="1">East</option><option value="2">South</option><option value="3">West</option></select>
+<span id="buttons"></span>
+<p><select onchange="fetch('/mode?m='+this.value+'&key='+key)"><option value="2">Smart</option><option value="1">Max pressure</option><option value="0">Fixed timer</option></select> Changing mode restarts.</p>
+<p>c car, b bike, B bus, A ambulance, X accident</p>
+<script>
+const key=encodeURIComponent(new URLSearchParams(location.search).get('key')||'');let sel=0;const $=id=>document.getElementById(id);
+for(const e of ['ambulance','accident','rain','sensor','power','police','walkers']){const b=document.createElement('button');b.textContent=e;b.onclick=()=>fetch(`/event?${e}&j=${sel}&s=${$('side').value}&key=${key}`);$('buttons').append(b)}
+async function draw(){try{const d=await(await fetch('/state')).json();
+$('stats').textContent=`Tick ${d.tick}, trips ${d.trips}, average wait ${d.avg.toFixed(1)}, max ${d.max}, ambulance wait ${d.amb.toFixed(1)}${d.rain?', raining':''}`;
+$('grid').innerHTML=d.j.map((j,i)=>`<div class="j ${i==sel?'sel':''}" data-i="${i}">`+j.q.map((q,s)=>`<div class="r ${!j.power&&s%2==(j.green>>1)?['g','y','',''][j.light]:''}" style="grid-area:${'nesw'[s]}">${q}</div>`).join('')+
+`<div style="grid-area:m">J${i+1}<br>${j.power?'power off':j.police?'police':j.sensor?'no sensor':j.light==3?'walk':''}<br>${j.green%2?'right turns':'ahead and left'}<br>${j.walk} people</div></div>`).join('')}catch(e){$('stats').textContent='Server stopped. Start the program again.'}}
+$('grid').onclick=e=>{const c=e.target.closest('.j');if(c)sel=+c.dataset.i};setInterval(draw,300);
+</script>

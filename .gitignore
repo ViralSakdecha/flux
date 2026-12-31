@@ -1,0 +1,10 @@
+.venv/
+.checks/
+__pycache__/
+*.exe
+/traffic
+/log.csv
+*.pt
+*.onnx
+*.mp4
+.env
