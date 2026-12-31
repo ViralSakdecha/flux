@@ -1,0 +1,292 @@
+// All calculations use the selected source sections. Empty hours remain missing.
+function grouped(records, key) {
+  const result = new Map();
+  for (const r of records) {
+    const k = key(r);
+    if (!result.has(k)) result.set(k, []);
+    result.get(k).push(r);
+  }
+  return [...result.values()];
+}
+const dateShift = (date, days) =>
+  new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
+const weekday = (date) => new Date(date).getUTCDay();
+function quantile(sorted, q) {
+  const index = (sorted.length - 1) * q;
+  const lo = Math.floor(index);
+  return sorted[lo] + (index - lo) * (sorted[Math.ceil(index)] - sorted[lo]);
+}
+
+function trafficForecast(records, days = 7) {
+  if (
+    !records.length ||
+    records.some((r) => !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || r.hour === null)
+  )
+    return null;
+  const count = new Set(records.map((r) => r.link)).size;
+  const dates = [...new Set(records.map((r) => r.date))].sort();
+  const end = dates.at(-1);
+  if (dates.length < 3 || end > "9999-12-24") return null;
+  const slots = Array.from({ length: 24 }, () => []);
+  for (const hour of grouped(records, (r) => r.date + "T" + r.hour)) {
+    if (new Set(hour.map((r) => r.link)).size !== count) continue;
+    const r = hour[0];
+    slots[r.hour].push({
+      date: r.date,
+      day: weekday(r.date),
+      value: hour.reduce((n, r) => n + r.n, 0),
+    });
+  }
+  function estimate(target, history) {
+    const same = history.filter((r) => r.day === weekday(target));
+    const pool = same.length >= 3 ? same : history;
+    if (pool.length < 3) return null;
+    const values = pool.map((x) => x.value).sort((a, b) => a - b);
+    return {
+      estimate: Math.round(quantile(values, 0.5)),
+      low: Math.floor(quantile(values, 0.1)),
+      high: Math.ceil(quantile(values, 0.9)),
+      support: pool.length,
+      method: pool === same ? "Same weekday" : "All days",
+    };
+  }
+  let error = 0,
+    tested = 0;
+  for (const slot of slots) {
+    const actual = slot.find((x) => x.date === end);
+    const prediction = estimate(
+      end,
+      slot.filter((x) => x.date < end),
+    );
+    if (actual && prediction) {
+      error += Math.abs(actual.value - prediction.estimate);
+      tested++;
+    }
+  }
+  const forecasts = Array.from({ length: days }, (_, i) => {
+    const date = dateShift(end, i + 1);
+    const values = [];
+    slots.forEach((slot, hour) => {
+      const prediction = estimate(date, slot);
+      if (prediction) values.push({ hour, ...prediction });
+    });
+    return { date, values };
+  });
+  return {
+    start: dates[0],
+    end,
+    days: dates.length,
+    mae: tested ? error / tested : null,
+    tested,
+    forecasts,
+  };
+}
+
+function sectionConditions(records, rate, confirmHour = false) {
+  return grouped(records, (r) => r.date + "/" + r.hour + "/" + r.link).map(
+    (group) => {
+      const r = group[0],
+        n = group.reduce((s, x) => s + x.n, 0);
+      const base = { r, n };
+      if (
+        group.some(
+          (x) => x.speed == null || x.free == null || x.capacity == null,
+        )
+      )
+        return { ...base, state: "Missing inputs" };
+      if (group.some((x) => x.capacity !== r.capacity || x.free !== r.free))
+        return { ...base, state: "Conflicting inputs" };
+      if (!rate && !confirmHour && group.some((x) => x.interval !== 60))
+        return { ...base, state: "Check interval" };
+      const speed = n ? group.reduce((s, x) => s + x.n * x.speed, 0) / n : null;
+      const ratio = speed === null ? null : speed / r.free;
+      const load = n / r.capacity;
+      // Screening thresholds are heuristics, not traffic engineering standards.
+      const state =
+        n === 0
+          ? "No volume"
+          : ratio < 0.5
+            ? "Severe slowdown"
+            : ratio < 0.8
+              ? "Slow"
+              : load >= 1
+                ? "At capacity"
+                : load >= 0.85
+                  ? "High demand"
+                  : "Flowing";
+      return { ...base, speed, ratio, load, state };
+    },
+  );
+}
+
+function dataHelp(title, copy) {
+  $("view").innerHTML =
+    `<section class="card missing-data"><i>${icon("chart", 30)}</i><h2>${title}</h2><p>${copy}</p><div class="actions"><button class="primary" id="useHistory">Try history.csv</button><button id="formatGuide">CSV guide</button></div></section>`;
+  $("useHistory").onclick = () =>
+    load(
+      files.find((f) => f.sample && f.name === "history.csv"),
+      page,
+    );
+  $("formatGuide").onclick = () => $("guide").click();
+}
+function statsCard(label, value, note) {
+  return `<section class="card metric"><div class="k-label">${esc(label)}</div><div class="value">${esc(value)}</div><div class="caption">${esc(note)}</div></section>`;
+}
+function reportTable(headers, records) {
+  return `<div class="table"><table><thead><tr>${headers.map((h) => "<th>" + esc(h) + "</th>").join("")}</tr></thead><tbody>${records.map((row) => "<tr>" + row.map((v) => "<td>" + esc(v) + "</td>").join("") + "</tr>").join("")}</tbody></table></div>`;
+}
+function forecastView() {
+  const data = trafficForecast(rows);
+  if (!data || !data.forecasts[0].values.length) {
+    dataHelp(
+      "Add dated traffic history",
+      "Use ISO dates and at least three days with readings for the same clock hour on every selected section. Include full hours. Try the four-week sample to see the forecast and its accuracy check.",
+    );
+    return;
+  }
+  const headers = [
+    "Date",
+    "Hour",
+    "Estimate",
+    "Historical P10",
+    "Historical P90",
+    "Days used",
+    "Source",
+    "Unit",
+  ];
+  const output = data.forecasts.flatMap((f) =>
+    f.values.map((v) => [
+      f.date,
+      hh(v.hour),
+      v.estimate,
+      v.low,
+      v.high,
+      v.support,
+      v.method,
+      unit(),
+    ]),
+  );
+  $("view").innerHTML =
+    `<section class="card report-head"><div><h2>Next seven days</h2><p class="sub">${data.days} observed dates · ${labelDate(data.start)} – ${labelDate(data.end)} · Uses all dates for the selected sections</p></div><div class="actions"><select id="targetDate" aria-label="Forecast date">${data.forecasts.map((f, i) => `<option value="${i}">${labelDate(f.date)}</option>`).join("")}</select><button id="forecastCSV">${icon("down")} Forecast CSV</button></div></section><div id="prediction"></div>`;
+  $("forecastCSV").onclick = () =>
+    download("flux-forecast.csv", [headers, ...output]);
+  function show() {
+    const f = data.forecasts[+$("targetDate").value];
+    const peak = f.values.reduce((a, b) => (a.estimate >= b.estimate ? a : b));
+    const total = f.values.reduce((n, v) => n + v.estimate, 0);
+    $("prediction").innerHTML = `<div class="cards">
+    ${statsCard(dataset.rate ? "Mean predicted rate" : "Expected volume", fmt(dataset.rate ? total / f.values.length : total), unit() + " · reported hours only")}
+    ${statsCard("Peak estimate", hh(peak.hour), fmt(peak.estimate) + " " + unit())}
+    ${statsCard("Forecast coverage", f.values.length + " / 24", "hours with enough history")}
+    ${statsCard("Mean absolute error", data.mae === null ? "—" : fmt(data.mae), data.tested ? unit() + " · " + data.tested + " held-out hours" : "Additional history needed")}</div>
+    <div class="split"><section class="card"><h2>Hourly prediction</h2><p class="sub">${labelDate(f.date)} · ${unit()}</p><div class="chart" id="chart"></div></section>
+    <section class="card"><h2>How to read this</h2>${insight("calendar", "Historical median", "At least three matching weekdays are used when available. Otherwise the model uses all supported dates at this hour.")}${insight("chart", "Observed range", "P10–P90 shows variation in the historical observations. Actual traffic may fall outside it.")}${insight("clock", "Accuracy check", "The model held out " + labelDate(data.end) + " and used only earlier dates to estimate that day. Missing sections are excluded from training hours.")}</section></div>
+    <section class="card"><h2>Hourly estimates</h2>${reportTable(
+      headers.slice(1, -1),
+      output.filter((x) => x[0] === f.date).map((x) => x.slice(1, -1)),
+    )}</section>`;
+    const draw = () =>
+      chart(
+        f.values.map((v) => [hh(v.hour), v.estimate]),
+        true,
+        true,
+      );
+    draw();
+    window.onresize = () => {
+      if (page === "forecast" && $("chart")) draw();
+    };
+  }
+  $("targetDate").onchange = show;
+  show();
+}
+function congestionView() {
+  if (
+    dataset.pcu ||
+    !["speed", "free", "capacity"].every((k) => Object.hasOwn(rows[0], k)) ||
+    (!dataset.timed && !dataset.rate)
+  ) {
+    dataHelp(
+      "Add speed and capacity readings",
+      "Include speed_kmh, free_flow_kmh and capacity_vph for each section, with hourly vehicle counts or vehicles_per_hour. Capacity is the combined vehicle rate across the reported lanes. PCU rates require conversion before analysis.",
+    );
+    return;
+  }
+  const confirm = !dataset.rate && rows.some((r) => r.interval !== 60);
+  $("view").innerHTML =
+    `<section class="card report-head"><div><h2>Section conditions</h2><p class="sub">Compare measured speeds with free flow and hourly demand with section capacity.</p></div><button id="conditionCSV">${icon("down")} Conditions CSV</button></section>
+  ${confirm ? '<label class="warn confirm"><input type="checkbox" id="confirmHour"> I verified that each section and hour has a full 60 minutes of counts, including any subintervals.</label>' : ""}
+  <div id="conditions"></div>`;
+  function draw() {
+    const all = sectionConditions(
+      rows,
+      dataset.rate,
+      $("confirmHour")?.checked,
+    );
+    const valid = all.filter((x) => x.load !== undefined);
+    const slow = valid.filter((x) => x.ratio !== null && x.ratio < 0.8);
+    const saturated = valid.filter((x) => x.load >= 1);
+    const sorted = all.sort(
+      (a, b) =>
+        (a.ratio ?? Infinity) - (b.ratio ?? Infinity) ||
+        (b.load ?? 0) - (a.load ?? 0),
+    );
+    const headers = [
+      "Section",
+      "Date",
+      "Hour",
+      "Vehicles/h",
+      "Speed km/h",
+      "Free km/h",
+      "Capacity/h",
+      "V/C",
+      "Status",
+    ];
+    const results = sorted.map((x) => [
+      locationName(x.r),
+      x.r.date,
+      x.r.hour === null ? "" : hh(x.r.hour),
+      x.load === undefined ? "" : x.n,
+      x.speed == null ? "" : +x.speed.toFixed(1),
+      x.r.free ?? "",
+      x.r.capacity ?? "",
+      x.load === undefined ? "" : +x.load.toFixed(3),
+      x.state,
+    ]);
+    $("conditions").innerHTML =
+      `<div class="cards">${statsCard("Evaluated", fmt(valid.length) + " / " + fmt(all.length), "section and hour pairs")}${statsCard("Slow readings", fmt(slow.length), "below 80% of free flow")}${statsCard("Severe slowdowns", fmt(slow.filter((x) => x.ratio < 0.5).length), "below 50% of free flow")}${statsCard("At or over capacity", fmt(saturated.length), "volume / capacity ≥ 1")}</div>
+    <section class="card"><div class="row"><h2>Hourly conditions</h2><select id="conditionFilter" aria-label="Filter conditions"><option value="">All readings</option>${unique(
+      all.map((x) => x.state),
+    )
+      .map((s) => `<option>${s}</option>`)
+      .join("")}</select></div>
+    <p class="sub">Screening estimates. Low speeds can have several causes. At normal speeds, 85% of capacity flags high demand and 100% flags capacity pressure. Zero volume has no speed assessment.</p>
+    <div id="readings"></div></section>`;
+    let index = 0;
+    function list() {
+      const state = $("conditionFilter").value,
+        output = state ? results.filter((v) => v.at(-1) === state) : results;
+      $("conditionCSV").onclick = () =>
+        download("flux-conditions.csv", [headers, ...output]);
+      $("readings").innerHTML =
+        reportTable(headers, output.slice(index, index + 20)) +
+        `<div class="row pages"><small>${index + 1}–${Math.min(output.length, index + 20)} of ${output.length}</small><div class="actions"><button id="earlier" ${!index ? "disabled" : ""}>Previous</button><button id="later" ${index + 20 >= output.length ? "disabled" : ""}>Next</button></div></div>`;
+      $("earlier").onclick = () => {
+        index -= 20;
+        list();
+      };
+      $("later").onclick = () => {
+        index += 20;
+        list();
+      };
+    }
+    $("conditionFilter").onchange = () => {
+      index = 0;
+      list();
+    };
+    list();
+  }
+  if (confirm) $("confirmHour").onchange = draw;
+  draw();
+}
+if (typeof module !== "undefined")
+  module.exports = { trafficForecast, sectionConditions };

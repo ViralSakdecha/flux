@@ -41,7 +41,13 @@ const palette = [
   "#5ab5ef",
 ];
 const names = { N: "North", E: "East", S: "South", W: "West" };
-const samples = ["sample.csv", "roads.csv", "counts.csv", "nehrunagar.csv"];
+const samples = [
+  "sample.csv",
+  "history.csv",
+  "roads.csv",
+  "counts.csv",
+  "nehrunagar.csv",
+];
 const files = samples.map((name) => ({ name, sample: true }));
 const dialog = document.querySelector("dialog");
 let current,
@@ -106,6 +112,7 @@ $("guide").onclick = () =>
 <p>Use <code>count</code> instead of class columns for totals. With just <code>vehicle_type</code>, each row counts as one vehicle. Counts are summed within each clock hour. Include zero-count rows to mark quiet hours.</p>
 <h3>Hourly demand</h3><p><code>junction,side,vehicles_per_hour<br>1,N,450</code></p><p>Headerless three-column files use this format. Use N, E, S or W for simulation. Only use rates from the same observation period together.</p>
 <h3>Roads</h3><p>Add road, segment_id, direction and lanes. For curves use a quoted WKT LINESTRING in longitude latitude order. For straight sections use start_lat, start_lon, end_lat and end_lon. Without coordinates use bearing in degrees clockwise from north.</p>
+<h3>Forecast and congestion</h3><p>Use dated, hourly observations from multiple days. Add speed_kmh, free_flow_kmh and capacity_vph for each section. Capacity covers all lanes in that direction.</p><a class="button" href="/history.csv" download>History sample</a>
 <a class="button" href="/sample.csv" download>Counts</a><a class="button" href="/counts.csv" download>Rates</a><a class="button" href="/roads.csv" download>Roads</a>`,
   );
 function importFile() {
@@ -160,7 +167,7 @@ async function post(path, body) {
   if (!response.ok) throw Error(await response.text());
   return response.json();
 }
-async function load(item) {
+async function load(item, target = "overview") {
   const id = ++request;
   try {
     const data = await post(
@@ -177,7 +184,7 @@ async function load(item) {
     offset = 0;
     if (data.rate || data.rows.some((r) => r.date))
       day = unique(data.rows.map((r) => r.date))[0];
-    page = "overview";
+    page = target;
     render();
   } catch (e) {
     if (id === request)
@@ -220,13 +227,17 @@ function render() {
   $("title").textContent = {
     overview: "Traffic overview",
     roads: "Road view",
+    forecast: "Traffic forecast",
+    congestion: "Congestion",
     data: "Data explorer",
     sim: "Signal simulation",
   }[page];
   const d = dataset;
   const dates = unique(d.rows.map((r) => r.date));
-  const daily = d.rows.filter((r) => !day || r.date === day);
-  const hours = d.rate && d.timed ? unique(daily.map((r) => hh(r.hour))) : [];
+  const history = page === "forecast";
+  const daily = d.rows.filter((r) => history || !day || r.date === day);
+  const hours =
+    !history && d.rate && d.timed ? unique(daily.map((r) => hh(r.hour))) : [];
   if (!hours.includes(rateHour)) rateHour = hours[0] || "";
   const byDay = daily.filter((r) => !rateHour || hh(r.hour) === rateHour);
   const sites = unique(byDay.map((r) => r.j));
@@ -256,7 +267,7 @@ function render() {
     filter(
       "Date",
       "calendar",
-      dates,
+      history ? [] : dates,
       day,
       dates.length > 1 && !d.rate ? "All dates" : "",
       labelDate,
@@ -331,7 +342,7 @@ function render() {
     warnings.push(
       `Repeated count rows in file · ${fmt(d.repeats)}. They are included in the totals. Check the source for duplicates.`,
     );
-  if (d.timed && !d.rate && (day || !rows[0].date)) {
+  if (!history && d.timed && !d.rate && (day || !rows[0].date)) {
     const hours = new Set(rows.map((r) => r.hour));
     const missing = Math.max(...hours) - Math.min(...hours) + 1 - hours.size;
     const coverage = new Set(rows.map((r) => r.link + ":" + r.hour));
@@ -355,6 +366,8 @@ function render() {
   $("notice").textContent = warnings.join("\n");
   if (page === "overview") overview();
   if (page === "roads") roadView();
+  if (page === "forecast") forecastView();
+  if (page === "congestion") congestionView();
   if (page === "data") explorer();
   if (page === "sim") simulation();
 }
@@ -630,31 +643,29 @@ let scenario = null;
 function simulation() {
   scenario = null;
   const d = dataset;
-  if (d.timed && !day && rows[0].date) {
+  if (!day && rows[0].date) {
     $("view").innerHTML =
       '<section class="card">Select a single date above to compare signals.</section>';
     return;
   }
-  if (
-    rows.some(
-      (r) =>
-        r.road ||
-        r.segment ||
-        d.layouts[r.link].points ||
-        d.layouts[r.link].bearing !== null ||
-        d.layouts[r.link].lanes !== null ||
-        !Object.hasOwn(names, r.s),
-    )
-  ) {
-    $("view").innerHTML =
-      '<section class="card"><h2>Custom network</h2><p class="sub">The signal model supports one cardinal junction or the fixed 2 × 2 grid. Custom roads, directions and lane layouts need a calibrated model. Use Road view to compare their reported flows.</p><button class="text-btn" id="openRoads">Open road view</button></section>';
-    $("openRoads").onclick = () => go("roads");
+  const custom = rows.some(
+    (r) =>
+      r.road ||
+      r.segment ||
+      d.layouts[r.link].points ||
+      d.layouts[r.link].bearing !== null ||
+      d.layouts[r.link].lanes !== null ||
+      !Object.hasOwn(names, r.s),
+  );
+  if (custom) {
+    junctionEditor(false);
     return;
   }
   const peak = totals(rows, (r) => r.hour)[0][0];
   const single = d.config.single || unique(rows.map((r) => r.j)).length === 1;
   $("view").innerHTML =
-    `<form class="card" id="setup"><div class="row"><h2>Demand scenario</h2><span class="badge">Simulation only</span></div>
+    `<div class="report-head"><h2>Classic controllers</h2><button id="customJunction">${icon("sliders")} Custom junction & roundabout</button></div>
+    <form class="card" id="setup"><div class="row"><h2>Demand scenario</h2><span class="badge">Simulation only</span></div>
  <p class="sub">Check each input before running. ${d.rate ? "Hourly rates from the CSV." : d.timed ? "The busiest clock hour is selected first. Use only complete hours or edit the rates." : "Counts have no time coverage. Enter hourly rates manually."} No missing rates are filled automatically.</p>
  <div class="actions"><select id="layout" aria-label="Network layout"><option value="single">Single junction</option><option value="grid">2 × 2 grid</option></select>
  ${
@@ -671,6 +682,7 @@ function simulation() {
  ${["N/S through", "N/S right", "E/W through", "E/W right", "Headway"].map((name, i) => `<label>${name}<input required type="number" min="${i === 4 ? 1 : 5}" max="${i === 4 ? 10 : 180}" name="t${i}" value="${i === 4 ? d.config.headway : d.config.fixed[i]}"></label>`).join("")}</div>
  <p class="sub">10 seeded runs × 3,000 seconds per controller. Vehicle mix, turns and arrivals are synthetic. Comparisons are for exploration only.</p>
  <button class="primary" id="run">Run comparison ${icon("arrow")}</button></form><div id="result"></div>`;
+  $("customJunction").onclick = () => junctionEditor(true);
   $("layout").value = single ? "single" : "grid";
   function clear() {
     scenario = null;
@@ -793,6 +805,10 @@ $("export").onclick = () => {
         "lanes",
         "bearing",
         "geometry",
+        "speed_kmh",
+        "free_flow_kmh",
+        "capacity_vph",
+        "interval_minutes",
       ],
     ];
     for (const r of data) {
@@ -818,6 +834,10 @@ $("export").onclick = () => {
               layout.points.map((p) => p.join(" ")).join(", ") +
               ")"
             : "",
+          r.speed,
+          r.free,
+          r.capacity,
+          r.interval,
         ]);
     }
     const keep = records[0].map(
@@ -832,6 +852,10 @@ $("export").onclick = () => {
           dataset.layouts[0].lanes === null ? 9 : -1,
           dataset.layouts[0].bearing === null ? 10 : -1,
           !dataset.layouts[0].points ? 11 : -1,
+          !Object.hasOwn(rows[0], "speed") ? 12 : -1,
+          !Object.hasOwn(rows[0], "free") ? 13 : -1,
+          !Object.hasOwn(rows[0], "capacity") ? 14 : -1,
+          !Object.hasOwn(rows[0], "interval") ? 15 : -1,
         ].includes(i),
     );
     download(

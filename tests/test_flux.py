@@ -57,6 +57,23 @@ class CSVTests(unittest.TestCase):
 
 
 class RoadTests(unittest.TestCase):
+    def test_history(self):
+        data = parse((BASE / 'dashboard/history.csv').read_bytes())
+        self.assertEqual(len(data['rows']), 28 * 24 * 4)
+        self.assertEqual(len(data['layouts']), 4)
+        self.assertEqual(data['repeats'], 0)
+        self.assertEqual(data['rows'][0]['speed'], 49.3)
+
+    def test_speed_and_capacity(self):
+        header = b'count,speed_kmh,free_flow_kmh,capacity_vph,interval_minutes\n'
+        for row in [b'2,-1,60,900,60', b'2,NaN,60,900,60', b'2,30,0,800,60',
+                    b'2,40,60,0,60', b'10,50,60,750,0']:
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                parse(header + row)
+        data = parse(header + b'2,,60,400,60\n2,0,60,400,60')
+        self.assertIsNone(data['rows'][0]['speed'])
+        self.assertEqual(data['rows'][1]['speed'], 0)
+
     def test_road_sample(self):
         data = parse((BASE / 'dashboard/roads.csv').read_bytes())
         self.assertEqual(len(data['layouts']), 7)

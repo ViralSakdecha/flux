@@ -10,6 +10,10 @@ ALIASES = {
     'road': 'road roadname street streetname route highway segment link corridor',
     'segment': 'segmentid linkid roadid',
     'lanes': 'lanes lanecount numberoflanes',
+    'speed': 'speedkmh speedkph avgspeedkmh averagespeedkmh',
+    'free': 'freeflowkmh freeflowspeedkmh freeflowkph',
+    'capacity': 'capacityvph capacityvehiclesperhour hourlycapacity',
+    'interval': 'intervalminutes durationminutes',
     'bearing': 'bearing bearingdeg azimuth',
     'geometry': 'geometry wkt linestring',
     'x1': 'fromlon startlon startlng fromlng startlongitude',
@@ -45,13 +49,13 @@ def number(value, low=0, high=100000000):
     return n
 
 
-def decimal(value, low, high):
+def decimal(value, low, high, label='coordinate or angle'):
     try:
         n = float(value)
     except ValueError:
         n = math.nan
     if not math.isfinite(n) or not low <= n <= high:
-        raise ValueError(f'Expected a coordinate or angle between {low} and {high}')
+        raise ValueError(f'Expected {label} between {low} and {high}')
     return n
 
 
@@ -200,8 +204,15 @@ def parse(data):
                     signature = tuple(fields)
                     repeats += signature in observed
                     observed.add(signature)
+                readings = {}
+                if 'interval' in columns:
+                    readings['interval'] = number(get('interval'), 1, 60)
+                for field, low, high in [('speed', 0, 500), ('free', 0.1, 500), ('capacity', 1, 1000000)]:
+                    if field in columns:
+                        raw_value = fields[columns[field]]
+                        readings[field] = decimal(raw_value, low, high, field) if raw_value else None
                 rows.append(dict(j=j, s=s, date=day, hour=hour, n=n, mix=mix, row=line,
-                                 road=road, segment=segment, link=segment_index))
+                                 road=road, segment=segment, link=segment_index, **readings))
             except ValueError as exc:
                 errors.append(f'Line {line} · {exc}')
                 if len(errors) >= 5:

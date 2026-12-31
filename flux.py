@@ -12,6 +12,8 @@ from analysis_csv import number, parse
 BASE = Path(__file__).resolve().parent
 BINARY = BASE / ('traffic.exe' if os.name == 'nt' else 'traffic')
 FILES = {'/': 'dashboard/index.html', '/app.js': 'dashboard/app.js', '/style.css': 'dashboard/style.css',
+         '/analysis.js': 'dashboard/analysis.js', '/junction.js': 'dashboard/junction.js',
+         '/street.js': 'dashboard/street.js', '/history.csv': 'dashboard/history.csv',
          '/roads.js': 'dashboard/roads.js', '/roads.csv': 'dashboard/roads.csv',
          '/sample.csv': 'dashboard/sample.csv', '/counts.csv': 'counts.csv', '/nehrunagar.csv': 'nehrunagar.csv'}
 TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.csv': 'text/csv'}
@@ -53,7 +55,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(content)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(content)
 

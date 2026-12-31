@@ -4,6 +4,7 @@ function roadView() {
   let hour = hours.length === 1 ? hours[0] : "",
     selected = null,
     perLane = false,
+    congestion = false,
     listLimit = 100;
   const W = 760,
     H = 480;
@@ -18,7 +19,21 @@ function roadView() {
     NW: 315,
   };
   const hasLanes = dataset.layouts[0].lanes !== null;
+  const canAssess =
+    !dataset.pcu &&
+    (day || !rows[0].date) &&
+    (dataset.rate || (dataset.timed && rows.every((r) => r.interval === 60))) &&
+    ["speed", "free", "capacity"].every((k) => Object.hasOwn(rows[0], k));
+  const conditionColors = {
+    "Severe slowdown": "#fa6571",
+    Slow: "#ff9955",
+    "High demand": "#f6d16b",
+    "At capacity": "#d59bff",
+    Flowing: "#42dec4",
+  };
   const geolocated = !!dataset.layouts[0].points;
+  let street = null,
+    streetItems = [];
   const groups = new Map();
   for (const r of rows) {
     if (!groups.has(r.link))
@@ -71,12 +86,28 @@ function roadView() {
         : "Independent road sections. Positions do not imply connections.";
   $("view").innerHTML = `<div class="split road-layout">
  <section class="card"><div class="chart-head"><h2>${layout}</h2><div class="actions">
- ${hasLanes ? '<select id="scale" aria-label="Volume metric"><option>Total volume</option><option>Per lane</option></select>' : ""}
+ ${hasLanes || canAssess ? `<select id="scale" aria-label="Map metric"><option value="total">Total volume</option>${hasLanes ? '<option value="lane">Per lane</option>' : ""}${canAssess ? '<option value="conditions">Congestion</option>' : ""}</select>` : ""}
  <button id="saveMap" title="Save road map" aria-label="Save road map">${icon("down", 16)} SVG</button></div></div>
  <div class="sub">${note}</div>
+ ${
+   geolocated
+     ? `<div class="basemap"><button id="streetToggle">${icon("pin", 16)} OpenStreetMap</button><small>Online tiles reveal the viewed area to OpenStreetMap. The SVG stays offline.</small></div>
+ <div id="street" hidden></div>`
+     : ""
+ }
  <div id="plan"></div>
- <div class="row road-scale"><span>Lower</span><div></div><span>Higher</span><span id="extent"></span></div>
- <p class="sub">Colors compare reported volume within this view. Gray means no record. Volume alone cannot establish congestion.</p>
+ <div id="volumeLegend"><div class="row road-scale"><span>Lower</span><div></div><span>Higher</span><span id="extent"></span></div>
+ <p class="sub">Colors compare reported volume within this view. Gray means no record. Volume alone cannot establish congestion.</p></div>
+ <div id="conditionLegend" hidden><div class="actions">${Object.entries(
+   conditionColors,
+ )
+   .map(
+     ([key, color]) =>
+       `<span class="key"><span class="dot" style="background:${color}"></span>${key}</span>`,
+   )
+   .join(
+     "",
+   )}</div><p class="sub">Labels show measured speed in km/h. Gray means no speed assessment.</p></div>
  ${hours.length > 1 ? `<div class="time-control"><button id="backHour" aria-label="Previous hour">‹</button><input type="range" min="0" max="${hours.length}" value="0" id="timeRange" aria-label="Reported hour"><button id="nextHour" aria-label="Next hour">›</button><strong id="timeLabel">All hours</strong></div>` : ""}
  </section>
  <section class="card"><div class="row"><h2>Road sections</h2><span class="badge">${fmt(items.length)}</span></div><p class="sub">Select a section to inspect its traffic.</p><div id="sectionList"></div><div id="sectionInfo"></div></section></div>`;
@@ -93,7 +124,7 @@ function roadView() {
     }));
     const visible = values.filter((x) => x.value !== null);
     const peak = visible.reduce((m, x) => Math.max(m, x.value), 0);
-    const suffix = unit() + (perLane ? " / lane" : "");
+    const suffix = congestion ? "km/h" : unit() + (perLane ? " / lane" : "");
     $("extent").textContent = "Max " + fmt(peak) + " " + suffix;
     const colors = ["#68c7ff", "#42dec4", "#f6d16b", "#ff9955", "#fa6571"];
     for (const x of values)
@@ -101,14 +132,31 @@ function roadView() {
         x.value === null
           ? "#8191a5"
           : colors[Math.floor((4 * x.value) / (peak || 1))];
+    $("conditionLegend").hidden = !congestion;
+    $("volumeLegend").hidden = congestion;
+    if (congestion) {
+      const conditions = new Map(
+        sectionConditions(selectedRows, dataset.rate).map((v) => [v.r.link, v]),
+      );
+      for (const x of values) {
+        x.condition = conditions.get(x.id);
+        x.color = conditionColors[x.condition?.state] || "#8191a5";
+        x.value = x.condition?.speed ?? null;
+      }
+    }
     const sorted = [...values].sort(
-      (a, b) => (b.value ?? -1) - (a.value ?? -1),
+      congestion
+        ? (a, b) =>
+            (a.condition?.ratio ?? Infinity) - (b.condition?.ratio ?? Infinity)
+        : (a, b) => (b.value ?? -1) - (a.value ?? -1),
     );
     const focus =
       selected === null ? sorted[0] : values.find((x) => x.id === selected);
     const cap = geolocated ? 250 : grid || radial ? 12 : 8;
     let shown = values.length > cap ? sorted.slice(0, cap) : values;
     if (!shown.includes(focus)) shown[shown.length - 1] = focus;
+    streetItems = shown;
+    if (street) street.update(shown, selected);
     let extra = "";
     let canvasHeight = H;
     let instructions = "";
@@ -190,7 +238,7 @@ function roadView() {
         tags += `<g transform="translate(${x} ${y})"><rect x="-24" y="-24" width="48" height="48" rx="13" stroke="#93a5c1" stroke-width="2" fill="#314665"/><text y="6" text-anchor="middle" font-weight="600" fill="white" font-size="16">${/^\d{1,3}$/.test(j) && dataset.hasJ ? "J" + j : "+"}</text></g>`;
       }
     if (values.length > cap)
-      instructions = `<p class="sub">Showing ${cap} sections by volume, including your selection. Filter to narrow the view.</p>`;
+      instructions = `<p class="sub">Showing ${cap} sections including your selection. Filter to narrow the view.</p>`;
     $("plan").innerHTML =
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${canvasHeight}" role="img" aria-label="${layout}" font-family="Segoe UI, sans-serif">
   <defs><pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#30435d"/></pattern></defs>
@@ -222,6 +270,7 @@ function roadView() {
     );
     $("sectionInfo").innerHTML =
       `<h3>${esc(focus.name)}</h3><div class="value">${focus.n === undefined ? "No reading" : fmt(focus.n) + " " + unit()}</div><p class="sub">${focus.n === undefined ? "Missing in this hour" : pct(focus.n, total) + " of selected traffic"}</p>
+  ${focus.condition ? `<div class="row"><span>Condition</span><b>${focus.condition.state}</b></div><div class="row"><span>Speed</span><b>${focus.value == null ? "—" : fmt(focus.value) + " km/h"}</b></div><div class="row"><span>Capacity used</span><b>${focus.condition.load == null ? "—" : fmt(focus.condition.load * 100) + "%"}</b></div>` : ""}
   ${focus.lanes ? `<div class="row"><span>Lanes</span><b>${focus.lanes}</b></div><div class="row"><span>Average per lane</span><b>${focus.n === undefined ? "—" : fmt(focus.n / focus.lanes)}</b></div>` : ""}
   ${focus.bearing !== null ? `<div class="row"><span>Bearing</span><b>${focus.bearing}°</b></div>` : ""}
   ${hours.length > 1 && hour === "" && focus.n ? `<div class="row"><span>Peak clock hour</span><b>${hh(trend[0][0])}</b></div>` : ""}
@@ -246,9 +295,39 @@ function roadView() {
         }),
     );
   }
+  if (geolocated)
+    $("streetToggle").onclick = () => {
+      if (street) {
+        street.destroy();
+        street = null;
+        $("street").hidden = true;
+        $("plan").hidden = false;
+        $("streetToggle").textContent = "OpenStreetMap";
+        return;
+      }
+      $("street").hidden = false;
+      $("plan").hidden = true;
+      $("streetToggle").textContent = "Offline drawing";
+      street = streetView($("street"), streetItems, (id) => {
+        selected = selected === id ? null : id;
+        draw();
+      });
+      street.update(streetItems, selected);
+    };
   if ($("scale"))
     $("scale").onchange = (e) => {
-      perLane = e.target.selectedIndex === 1;
+      perLane = e.target.value === "lane";
+      congestion = e.target.value === "conditions";
+      if ($("timeRange")) {
+        const slider = $("timeRange");
+        slider.min = congestion ? 1 : 0;
+        if (congestion && hour === "") {
+          const peak = totals(rows, (r) => r.hour)[0][0];
+          slider.value = hours.indexOf(peak) + 1;
+          slider.oninput();
+          return;
+        }
+      }
       draw();
     };
   if ($("timeRange")) {

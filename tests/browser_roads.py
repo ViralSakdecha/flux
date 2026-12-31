@@ -1,6 +1,7 @@
 """Optional end-to-end checks. Run from the repo root with python -m tests.browser_roads."""
 import threading
 import unittest
+import csv
 import xml.etree.ElementTree as ET
 from http.server import ThreadingHTTPServer
 
@@ -34,6 +35,66 @@ class BrowserTests(unittest.TestCase):
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def test_forecast_and_capacity_export(self):
+        page = self.page
+        page.click('[data-page="forecast"]')
+        page.click('#useHistory')
+        page.wait_for_selector('#forecastCSV')
+        self.assertIn('30,561', page.locator('#prediction').inner_text())
+        page.select_option('#targetDate', '6')
+        with page.expect_download() as report:
+            page.click('#forecastCSV')
+        with report.value.path().open(encoding='utf-8') as f:
+            self.assertEqual(len(list(csv.DictReader(f))), 168)
+        page.click('[data-page="congestion"]')
+        page.select_option('#conditionFilter', 'Severe slowdown')
+        self.assertEqual(page.locator('#readings tbody tr').count(), 8)
+        with page.expect_download() as conditions:
+            page.click('#conditionCSV')
+        with conditions.value.path().open(encoding='utf-8') as f:
+            self.assertEqual(len(list(csv.DictReader(f))), 8)
+
+    def test_offline_street_map_and_hour(self):
+        page = self.page
+        requested = []
+
+        def offline(route):
+            requested.append(route.request.url)
+            route.abort()
+
+        page.route('https://tile.openstreetmap.org/**', offline)
+        page.get_by_text('history.csv', exact=True).click()
+        page.wait_for_selector('#Date')
+        page.wait_for_selector('#Road')
+        page.click('#map')
+        page.select_option('#scale', 'conditions')
+        self.assertEqual(page.locator('#timeLabel').inner_text(), '08:00')
+        self.assertIn('Severe slowdown',page.locator('#sectionInfo').inner_text())
+        self.assertFalse(requested)
+        page.click('#streetToggle')
+        page.wait_for_selector('.tile-error')
+        self.assertTrue(requested)
+        self.assertEqual(page.locator('.overlay g').count(), 4)
+        page.click('[aria-label="Zoom in"]')
+        page.click('#streetToggle')
+        self.assertTrue(page.locator('#plan').is_visible())
+
+    def test_edit_custom_and_invalidate_results(self):
+        page = self.page
+        page.click('#compare')
+        page.click('#customJunction')
+        page.select_option('#preset', '5')
+        page.click('#diagramRing')
+        page.click('#experiment .primary')
+        self.assertEqual(page.locator('#result table').first.locator('tbody tr').count(), 3)
+        self.assertEqual(page.locator('#result table').last.locator('tbody tr').count(), 15)
+        page.fill('#headway', '3')
+        self.assertEqual(page.locator('#result table').count(), 0)
+        page.click('#addArm')
+        self.assertEqual(page.locator('#arms .approach').count(), 6)
+        page.locator('#arms button').last.click()
+        self.assertEqual(page.locator('#arms .approach').count(), 5)
 
     def test_hour_and_segment_selection(self):
         page = self.page

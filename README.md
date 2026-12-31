@@ -1,6 +1,6 @@
 # Flux
 
-A local traffic dashboard. Drop in a CSV, map road sections, find peak hours and compare signal controllers for supported intersections.
+A local traffic dashboard for mapping road sections, forecasting demand, checking slowdowns and comparing junction layouts.
 
 ![Flux overview showing 22,329 vehicles, an evening peak and a breakdown by vehicle type](docs/overview.png)
 
@@ -17,23 +17,28 @@ python flux.py
 Open [localhost:8090](http://127.0.0.1:8090). Use `python3` if needed. To change the port, run `python flux.py --port 9000`.
 
 - **Overview** shows hourly volume, peak demand, average volume, traffic shares and vehicle mix when available.
-- **Road view** draws the supplied road geometry or a labeled schematic. Select a section to inspect its counts and export the drawing as SVG.
+- **Road view** draws the supplied geometry or a labeled schematic. You can add an OpenStreetMap background, view congestion and save the offline drawing as SVG.
+- **Forecast** estimates the next seven days from historical readings and checks error on the last observed day.
+- **Congestion** compares vehicle speeds and traffic volume with free-flow speeds and capacity.
 - **Data explorer** lets you search observations, check source line numbers and export the selection as a normalized CSV.
-- **Simulation** compares Fixed, MaxPressure and Smart controllers. Build the optional C++ engine below to enable it.
+- **Simulation** lets you design a junction and compare signals with a roundabout in your browser. The optional C++ engine adds the classic controller comparison.
 - **Export** opens CSV and print options. Select Save as PDF in the browser print dialog to keep a report.
 
-The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. A simulation writes the selected rates and settings to a temporary file for the C++ engine.
+The server listens on loopback. Imports stay on your computer and clear from the dashboard on refresh. The classic simulation writes the selected rates and settings to a temporary file for the C++ engine. Only the optional street map needs internet access.
 
 ## Try a dataset
 
 | File | Input | Result |
 | --- | --- | --- |
 | [sample.csv](dashboard/sample.csv) | 192 synthetic hourly observations | 22,329 vehicles across 8 approaches. Peak of 1,841 at 18:00 |
+| [history.csv](dashboard/history.csv) | 28 days × 24 hours × 4 approaches | Try all four features with synthetic geometry, speeds and counts |
 | [roads.csv](dashboard/roads.csv) | 7 synthetic road sections at 08:00 and 17:00 | Market Road M2 rises from 785 to 802 passages |
 | [counts.csv](counts.csv) | Example hourly rates for a 2 × 2 grid | 2,450 vehicles/hour. Junction 1 west leads at 450 |
 | [nehrunagar.csv](nehrunagar.csv) | Unverified single-junction example | 2,210 PCU/hour. West leads at 754 |
 
 The Nehrunagar figures come from a search excerpt described in the CSV. Signal timings are placeholders. The simulation treats each passenger car unit as one vehicle for this example.
+
+**Quick tour** — select **history.csv**, open **Forecast**, then **Congestion**. In **Road view**, switch **Total volume** to **Congestion**. In **Simulation**, review the four inputs and select **Compare layouts**. Recreate the sample with `python dashboard/generate_history.py`. Its roads and counts are fictional.
 
 ### Bring your own CSV
 
@@ -80,7 +85,66 @@ The map uses a local projection and symbolic road widths. It draws up to 250 geo
 
 Flux flags repeated count rows, missing hours within a day and unequal coverage across sections. A vehicle passing two counters contributes two observations. Traffic counts alone cannot determine speed, delay or congestion.
 
-## Compare signals
+### OpenStreetMap
+
+With coordinate data, select **OpenStreetMap** to see the sections over a street map. Drag to pan, zoom with the buttons and use **Fit** to return to the selection. Click a section to inspect it. The map uses your coordinates as supplied, without snapping them to streets. Example paths can cross unrelated features on the real map.
+
+The browser requests visible tiles only after you enable this layer. Tile requests reveal your IP address and approximate viewing area to the provider. Flux keeps your CSV and calculations local. Switch back to the offline drawing at any time. SVG downloads exclude the online tiles.
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The standard tile service is intended for light interactive use. Review the [tile policy](https://operations.osmfoundation.org/policies/tiles/) before deploying beyond personal use.
+
+## Forecast hourly demand
+
+Supply ISO dates and clock hours, with one complete hour of observations per section and time. Flux uses all dates for the selected roads and approaches. Forecast dates start after the last observation. Hours missing any selected section are excluded. Verify interval completeness before interpreting estimates.
+
+For each hour, Flux takes the median of observations on the same weekday when at least three dates match. Otherwise it uses all days with at least three readings for that hour. Hours without enough history are left out. P10 and P90 describe historical variation, not a guarantee about future demand.
+
+The error check withholds the last date and re-estimates its hours using earlier data. On **history.csv**, the held-out mean absolute error was **30 vehicles per hour** over 24 hours. The next day, June 1, 2026, has an estimated 30,561 passages and an 08:00 peak of 2,742. These figures demonstrate the method on synthetic data. The model does not account for events, closures or weather.
+
+![Hourly forecast on the four-week sample](docs/forecast.png)
+
+## Check congestion
+
+```csv
+date,hour,road,count,interval_minutes,speed_kmh,free_flow_kmh,capacity_vph
+2026-05-04,8,Garden Road,1034,60,9.4,50,860
+```
+
+Use measured mean speeds in km/h, a free-flow reference for the section and vehicles/hour capacity across the reported lanes. Supply `vehicles_per_hour` or complete hourly counts. For interval data, confirm full-hour coverage in **Congestion**. The map layer requires hourly rates or explicit 60-minute counts for a single date or undated period.
+
+The dashboard weights speeds by count and computes volume divided by capacity (V/C). The following thresholds are screening assumptions. Slowdowns take priority in the status column. Capacity pressure is counted separately.
+
+| Reading | Status |
+| --- | --- |
+| Speed below 50% of free flow | Severe slowdown |
+| Speed from 50% to below 80% | Slow |
+| Speed at least 80% and V/C ≥ 1 | At capacity |
+| Speed at least 80% and 0.85 ≤ V/C < 1 | High demand |
+| Speed at least 80% and V/C < 0.85 | Flowing |
+
+Zero volume has no speed assessment. Missing or conflicting inputs are flagged. These indicators cannot identify the cause of a delay. **Conditions CSV** exports the filtered status list.
+
+![Sample congestion measurements by road and time](docs/congestion.png)
+
+## Design a junction
+
+Open **Simulation** with **history.csv** or choose **Custom junction & roundabout** from the classic comparison. Choose one site and hour. Check that the sections are incoming approaches to the same junction. Adjust 2–16 approaches, unique bearings clockwise from north, lane counts, demand and green times. You can also start with a T-junction, crossroad or five-arm example.
+
+![Custom four-approach editor and roundabout preview](docs/junction.png)
+
+Each plan uses identical seeded arrivals over 1–60 minutes. Fixed signals serve one approach at a time in row order. Actuated signals can end an empty green after five seconds and skip idle approaches. The roundabout has one circulating lane, one entry stream per approach, uniform exit choices, a configurable entry gap, lap time and direction of travel. Lanes affect signal service. Set the discharge headway and clearance separately.
+
+Measured in the synthetic May 4, 08:00 scenario with the default 30-minute run and seed 42.
+
+| Plan | Arrivals | Entered | Waiting at end | Largest approach queue | Mean entry delay |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 1,443 | 1,212 | 231 | 177 | 170.2 s |
+| Actuated | 1,443 | 1,315 | 128 | 107 | 93.7 s |
+| Roundabout | 1,443 | 1,057 | 386 | 331 | 248.0 s |
+
+Mean entry delay includes time already spent waiting by vehicles still queued at the end. It excludes time circulating or traveling downstream. **Results CSV** includes per-approach outcomes and settings. The model assumes unbounded approach queues, no downstream blocking and no pedestrian phases. Use it for exploratory comparisons only.
+
+## Compare classic controllers
 
 Build once from the project root with a C++17 compiler.
 
@@ -98,7 +162,7 @@ g++ -std=c++17 -O2 main.cpp sim.cpp server.cpp -o traffic
 
 Open **Simulation**, select a single junction or the grid, and check every approach. The dashboard starts with the busiest reported hour for timestamped counts. Replace partial-hour totals with valid hourly rates. Supply missing directions manually. The model accepts 0–3,600 vehicles/hour per external approach.
 
-Use a cardinal N/E/S/W junction or the fixed 2 × 2 grid for simulation. Custom road layouts and lane data are available for visualization and analysis only.
+The classic engine supports a cardinal N/E/S/W junction or the fixed 2 × 2 grid. Use the browser editor for custom intersections and roundabouts.
 
 ### Example output
 
@@ -120,14 +184,14 @@ These are simulated outcomes. The engine generates arrivals, vehicle types, pede
 
 ```sh
 python -m unittest discover -s tests -v
-node --test tests/roads.test.js
+node --test tests/roads.test.js tests/features.test.js
 ./traffic test
 ./traffic bench counts.csv
 ```
 
 On Windows use `.\traffic.exe` in place of `./traffic`. The Python suite skips engine integration tests when the binary is absent. Node.js is only needed for the JavaScript tests.
 
-With Chrome and the Python `playwright` package installed, run `python -m tests.browser_roads` to verify road filters, missing observations and CSV/SVG downloads in a browser.
+With Chrome and the Python `playwright` package installed, run `python -m tests.browser_roads` to verify the dashboard workflows, offline map fallback and downloads in a browser.
 
 <details>
 <summary>Original simulator and tabletop demo</summary>
